@@ -1,0 +1,29 @@
+# Rust
+/target/
+**/target/
+
+# Node
+node_modules/
+app/dist/
+
+# Tauri
+app/src-tauri/gen/
+
+# Go
+server/bin/
+*.test
+
+# Datos y secretos locales
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+!.env.example
+data/
+
+# SO / editores
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

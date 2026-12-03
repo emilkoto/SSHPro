@@ -1,0 +1,787 @@
+openapi: 3.1.0
+info:
+  title: SSHPro API
+  version: 0.1.0
+  description: |
+    Contract between the SSHPro app and the self-hosted backend.
+    The server stores opaque encrypted blobs; see docs/crypto.md and docs/sync.md.
+    Binary values (keys, blobs) are base64url strings without padding.
+servers:
+  - url: https://sshpro.example.internal
+security:
+  - bearer: []
+tags:
+  - name: system
+  - name: auth
+  - name: account
+  - name: teams
+  - name: sync
+  - name: admin
+
+paths:
+  /healthz:
+    get:
+      tags: [system]
+      operationId: health
+      security: []
+      responses:
+        "200":
+          description: Server is up
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /v1/auth/prelogin:
+    post:
+      tags: [auth]
+      operationId: prelogin
+      security: []
+      description: Returns KDF parameters. Unknown emails get a deterministic fake salt.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        "200":
+          description: KDF parameters
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KdfParams" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/auth/register:
+    post:
+      tags: [auth]
+      operationId: register
+      security: []
+      description: Creates an account and its personal team. Requires an invite token (or the server bootstrap token for the first user).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterRequest" }
+      responses:
+        "201":
+          description: Account created and signed in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, auth_key, device_name]
+              properties:
+                email: { type: string, format: email }
+                auth_key: { $ref: "#/components/schemas/Bytes" }
+                device_name: { type: string, maxLength: 100 }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/auth/refresh:
+    post:
+      tags: [auth]
+      operationId: refreshSession
+      security: []
+      description: Rotates the refresh token. Reusing an old refresh token revokes the device.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200":
+          description: New tokens
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tokens" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      description: Revokes the current device session.
+      responses:
+        "204": { description: Signed out }
+
+  /v1/auth/recover:
+    post:
+      tags: [auth]
+      operationId: recoverAccount
+      security: []
+      description: Sets a new password using the recovery key. Revokes all devices.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecoverRequest" }
+      responses:
+        "200":
+          description: Password reset; signed in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/auth/recover/start:
+    post:
+      tags: [auth]
+      operationId: recoverStart
+      security: []
+      description: Returns the recovery-encrypted private key after proving knowledge of the recovery key.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, recovery_auth_key]
+              properties:
+                email: { type: string, format: email }
+                recovery_auth_key: { $ref: "#/components/schemas/Bytes" }
+      responses:
+        "200":
+          description: Recovery material
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user_id, enc_private_key_recovery]
+                properties:
+                  user_id: { $ref: "#/components/schemas/Id" }
+                  enc_private_key_recovery: { $ref: "#/components/schemas/Bytes" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/me:
+    get:
+      tags: [account]
+      operationId: getMe
+      description: Account, key material and team memberships. First step of every sync cycle.
+      responses:
+        "200":
+          description: Account
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /v1/me/password:
+    put:
+      tags: [account]
+      operationId: changePassword
+      description: Replaces auth key, KDF params and the password-encrypted private key. Revokes other devices.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_auth_key, new_auth_key, kdf, enc_private_key]
+              properties:
+                current_auth_key: { $ref: "#/components/schemas/Bytes" }
+                new_auth_key: { $ref: "#/components/schemas/Bytes" }
+                kdf: { $ref: "#/components/schemas/KdfParams" }
+                enc_private_key: { $ref: "#/components/schemas/Bytes" }
+      responses:
+        "204": { description: Password changed }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /v1/me/devices:
+    get:
+      tags: [account]
+      operationId: listDevices
+      responses:
+        "200":
+          description: Devices with an active session
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Device" }
+
+  /v1/me/devices/{device_id}:
+    delete:
+      tags: [account]
+      operationId: revokeDevice
+      parameters:
+        - { name: device_id, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+      responses:
+        "204": { description: Device revoked }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/users/lookup:
+    post:
+      tags: [teams]
+      operationId: lookupUser
+      description: Returns a user's public key so a team key can be wrapped for them. POST keeps the email out of URLs and logs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        "200":
+          description: User
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicUser" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /v1/teams:
+    post:
+      tags: [teams]
+      operationId: createTeam
+      description: Creates a shared team; the caller becomes its admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, wrapped_key]
+              properties:
+                id: { $ref: "#/components/schemas/Id" }
+                wrapped_key: { $ref: "#/components/schemas/Bytes" }
+      responses:
+        "201":
+          description: Team created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Membership" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/teams/{team_id}:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+    delete:
+      tags: [teams]
+      operationId: deleteTeam
+      description: Admin only. Personal teams cannot be deleted.
+      responses:
+        "204": { description: Team deleted }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/teams/{team_id}/members:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+    get:
+      tags: [teams]
+      operationId: listMembers
+      responses:
+        "200":
+          description: Members
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Member" }
+    post:
+      tags: [teams]
+      operationId: addMember
+      description: Admin only. The team key must already be wrapped for the new member.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, role, key_version, wrapped_key]
+              properties:
+                user_id: { $ref: "#/components/schemas/Id" }
+                role: { $ref: "#/components/schemas/Role" }
+                key_version: { type: integer, minimum: 1 }
+                wrapped_key: { $ref: "#/components/schemas/Bytes" }
+      responses:
+        "201":
+          description: Member added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Member" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/teams/{team_id}/members/{user_id}:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - { name: user_id, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    patch:
+      tags: [teams]
+      operationId: updateMemberRole
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { $ref: "#/components/schemas/Role" }
+      responses:
+        "200":
+          description: Role updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Member" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/teams/{team_id}/rotate-key:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+    post:
+      tags: [teams]
+      operationId: rotateTeamKey
+      description: |
+        Admin only, atomic. Replaces the team key, drops the listed members and
+        replaces every item blob with one encrypted under the new key. This is the
+        only way to remove a member. Fails with 409 if `base_seq` is not the team's
+        current seq (another write happened; pull and retry).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RotateKeyRequest" }
+      responses:
+        "200":
+          description: Key rotated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Membership" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/teams/{team_id}/changes:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+    get:
+      tags: [sync]
+      operationId: pullChanges
+      parameters:
+        - { name: since, in: query, required: true, schema: { type: integer, minimum: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 500 } }
+      responses:
+        "200":
+          description: Items changed after the cursor
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor, has_more]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Item" }
+                  next_cursor: { type: integer }
+                  has_more: { type: boolean }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "410":
+          description: Cursor older than retained history; do a full resync from 0
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    post:
+      tags: [sync]
+      operationId: pushChanges
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [changes]
+              properties:
+                changes:
+                  type: array
+                  maxItems: 500
+                  items: { $ref: "#/components/schemas/Change" }
+      responses:
+        "200":
+          description: Per-change results, in request order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: { $ref: "#/components/schemas/ChangeResult" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/teams/{team_id}/audit:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+    get:
+      tags: [teams]
+      operationId: listAudit
+      description: Admin only. Membership and key events; never item contents.
+      parameters:
+        - { name: before, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: Audit events, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AuditEvent" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/admin/invites:
+    get:
+      tags: [admin]
+      operationId: listInvites
+      description: Server admin only.
+      responses:
+        "200":
+          description: Pending invites
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Invite" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [admin]
+      operationId: createInvite
+      description: Server admin only. The token is returned once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        "201":
+          description: Invite created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Invite"
+                  - type: object
+                    required: [token]
+                    properties:
+                      token: { type: string }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /v1/admin/invites/{invite_id}:
+    delete:
+      tags: [admin]
+      operationId: revokeInvite
+      parameters:
+        - { name: invite_id, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+      responses:
+        "204": { description: Invite revoked }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: Opaque access token (15 min).
+
+  parameters:
+    TeamId:
+      name: team_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Id" }
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Unauthorized:
+      description: Missing or invalid credentials
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Forbidden:
+      description: Not allowed for this role
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    NotFound:
+      description: Not found
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Conflict:
+      description: State conflict
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    RateLimited:
+      description: Too many attempts
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  schemas:
+    Id:
+      type: string
+      format: uuid
+    Bytes:
+      type: string
+      description: base64url without padding
+      pattern: "^[A-Za-z0-9_-]*$"
+    Role:
+      type: string
+      enum: [admin, member, readonly]
+
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, examples: [invalid_credentials] }
+        message: { type: string }
+
+    Health:
+      type: object
+      required: [status, version]
+      properties:
+        status: { type: string, enum: [ok] }
+        version: { type: string }
+
+    KdfParams:
+      type: object
+      required: [algorithm, memory_kib, iterations, parallelism, salt]
+      properties:
+        algorithm: { type: string, enum: [argon2id] }
+        memory_kib: { type: integer, minimum: 19456 }
+        iterations: { type: integer, minimum: 2 }
+        parallelism: { type: integer, minimum: 1 }
+        salt: { $ref: "#/components/schemas/Bytes" }
+
+    RegisterRequest:
+      type: object
+      required:
+        - invite_token
+        - user_id
+        - email
+        - auth_key
+        - kdf
+        - public_key
+        - enc_private_key
+        - enc_private_key_recovery
+        - recovery_auth_key
+        - personal_team
+        - device_name
+      properties:
+        invite_token: { type: string }
+        user_id:
+          $ref: "#/components/schemas/Id"
+          description: Client-generated; bound into the private key AAD.
+        email: { type: string, format: email }
+        auth_key: { $ref: "#/components/schemas/Bytes" }
+        kdf: { $ref: "#/components/schemas/KdfParams" }
+        public_key: { $ref: "#/components/schemas/Bytes" }
+        enc_private_key: { $ref: "#/components/schemas/Bytes" }
+        enc_private_key_recovery: { $ref: "#/components/schemas/Bytes" }
+        recovery_auth_key: { $ref: "#/components/schemas/Bytes" }
+        personal_team:
+          type: object
+          required: [id, wrapped_key]
+          properties:
+            id: { $ref: "#/components/schemas/Id" }
+            wrapped_key: { $ref: "#/components/schemas/Bytes" }
+        device_name: { type: string, maxLength: 100 }
+
+    RecoverRequest:
+      type: object
+      required: [email, recovery_auth_key, new_auth_key, kdf, enc_private_key, device_name]
+      properties:
+        email: { type: string, format: email }
+        recovery_auth_key: { $ref: "#/components/schemas/Bytes" }
+        new_auth_key: { $ref: "#/components/schemas/Bytes" }
+        kdf: { $ref: "#/components/schemas/KdfParams" }
+        enc_private_key: { $ref: "#/components/schemas/Bytes" }
+        device_name: { type: string, maxLength: 100 }
+
+    Tokens:
+      type: object
+      required: [access_token, refresh_token, expires_in]
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        expires_in: { type: integer, description: Seconds until the access token expires }
+
+    Session:
+      type: object
+      required: [tokens, device_id, account]
+      properties:
+        tokens: { $ref: "#/components/schemas/Tokens" }
+        device_id: { $ref: "#/components/schemas/Id" }
+        account: { $ref: "#/components/schemas/Account" }
+
+    Account:
+      type: object
+      required: [user_id, email, is_server_admin, kdf, public_key, enc_private_key, teams]
+      properties:
+        user_id: { $ref: "#/components/schemas/Id" }
+        email: { type: string, format: email }
+        is_server_admin: { type: boolean }
+        kdf: { $ref: "#/components/schemas/KdfParams" }
+        public_key: { $ref: "#/components/schemas/Bytes" }
+        enc_private_key: { $ref: "#/components/schemas/Bytes" }
+        teams:
+          type: array
+          items: { $ref: "#/components/schemas/Membership" }
+
+    Membership:
+      type: object
+      required: [team_id, personal, role, key_version, wrapped_key, seq]
+      properties:
+        team_id: { $ref: "#/components/schemas/Id" }
+        personal: { type: boolean }
+        role: { $ref: "#/components/schemas/Role" }
+        key_version: { type: integer, minimum: 1 }
+        wrapped_key: { $ref: "#/components/schemas/Bytes" }
+        seq: { type: integer, description: Current head of the team change log }
+
+    PublicUser:
+      type: object
+      required: [user_id, email, public_key]
+      properties:
+        user_id: { $ref: "#/components/schemas/Id" }
+        email: { type: string, format: email }
+        public_key: { $ref: "#/components/schemas/Bytes" }
+
+    Member:
+      allOf:
+        - $ref: "#/components/schemas/PublicUser"
+        - type: object
+          required: [role, added_at]
+          properties:
+            role: { $ref: "#/components/schemas/Role" }
+            added_at: { type: string, format: date-time }
+
+    Device:
+      type: object
+      required: [device_id, name, created_at, last_seen_at, current]
+      properties:
+        device_id: { $ref: "#/components/schemas/Id" }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        current: { type: boolean }
+
+    Item:
+      type: object
+      required: [id, rev, seq, key_version, deleted, blob, updated_at, updated_by]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        rev: { type: integer, minimum: 1 }
+        seq: { type: integer, minimum: 1 }
+        key_version: { type: integer, minimum: 1 }
+        deleted: { type: boolean }
+        blob:
+          $ref: "#/components/schemas/Bytes"
+          description: Encrypted envelope; empty when deleted.
+        updated_at: { type: string, format: date-time }
+        updated_by: { $ref: "#/components/schemas/Id" }
+
+    Change:
+      type: object
+      required: [change_id, id, base_rev, key_version, deleted, blob]
+      properties:
+        change_id:
+          $ref: "#/components/schemas/Id"
+          description: Idempotency key.
+        id: { $ref: "#/components/schemas/Id" }
+        base_rev: { type: integer, minimum: 0, description: 0 for a new item }
+        key_version: { type: integer, minimum: 1 }
+        deleted: { type: boolean }
+        blob: { $ref: "#/components/schemas/Bytes" }
+
+    ChangeResult:
+      type: object
+      required: [change_id, status]
+      properties:
+        change_id: { $ref: "#/components/schemas/Id" }
+        status:
+          type: string
+          enum: [applied, conflict, stale_key, forbidden]
+        item:
+          $ref: "#/components/schemas/Item"
+          description: New state when applied; current server state on conflict.
+
+    RotateKeyRequest:
+      type: object
+      required: [base_seq, new_key_version, wrapped_keys, remove_members, items]
+      properties:
+        base_seq: { type: integer, minimum: 0 }
+        new_key_version: { type: integer, minimum: 2 }
+        wrapped_keys:
+          type: array
+          description: One entry per remaining member, including the caller.
+          items:
+            type: object
+            required: [user_id, wrapped_key]
+            properties:
+              user_id: { $ref: "#/components/schemas/Id" }
+              wrapped_key: { $ref: "#/components/schemas/Bytes" }
+        remove_members:
+          type: array
+          items: { $ref: "#/components/schemas/Id" }
+        items:
+          type: array
+          description: Every non-deleted item of the team, re-encrypted.
+          items:
+            type: object
+            required: [id, blob]
+            properties:
+              id: { $ref: "#/components/schemas/Id" }
+              blob: { $ref: "#/components/schemas/Bytes" }
+
+    AuditEvent:
+      type: object
+      required: [id, at, actor_id, action]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        at: { type: string, format: date-time }
+        actor_id: { $ref: "#/components/schemas/Id" }
+        action:
+          type: string
+          enum: [team_created, member_added, member_removed, role_changed, key_rotated, team_deleted]
+        target_user_id: { $ref: "#/components/schemas/Id" }
+        detail: { type: string }
+
+    Invite:
+      type: object
+      required: [invite_id, email, created_at, expires_at]
+      properties:
+        invite_id: { $ref: "#/components/schemas/Id" }
+        email: { type: string, format: email }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
