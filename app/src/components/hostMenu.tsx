@@ -1,9 +1,11 @@
 import type { Host, Id } from "../ipc";
-import { IconEdit, IconPlug, IconSplitRight, IconTrash } from "../icons";
+import { IconEdit, IconPlug, IconSftp, IconSplitRight, IconTrash } from "../icons";
 import type { MenuItem } from "./ContextMenu";
 
 export type HostActions = {
   onOpenHost: (host: Host, endpointId: Id | null) => void;
+  /** Abre el explorador de archivos (SFTP) del host en una pestaña nueva. */
+  onOpenSftp: (host: Host, endpointId: Id | null) => void;
   /** Sin estas dos acciones (team de solo lectura) el menú solo ofrece conectar. */
   onEditHost?: (host: Host) => void;
   onDeleteHost?: (host: Host) => void;
@@ -49,6 +51,7 @@ export function hostMenuItems(host: Host, a: HostActions): MenuItem[] {
           },
         ]
       : []),
+    { label: "Abrir SFTP", icon: <IconSftp />, onSelect: () => a.onOpenSftp(host, null) },
     ...(edit || remove ? [{ kind: "separator" } as const] : []),
     ...(edit ? [{ label: "Editar…", icon: <IconEdit />, onSelect: () => edit(host) }] : []),
     ...(remove

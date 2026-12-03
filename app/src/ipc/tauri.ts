@@ -33,6 +33,21 @@ export const tauriBackend: Backend = {
   sessionAnswerSecret: (session_id, secret, remember) =>
     invoke("session_answer_secret", { session_id, secret, remember }),
 
+  sftpList: (session_id, path) => invoke("sftp_list", { session_id, path }),
+  sftpMkdir: (session_id, path) => invoke("sftp_mkdir", { session_id, path }),
+  sftpRename: (session_id, from, to) => invoke("sftp_rename", { session_id, from, to }),
+  sftpDelete: (session_id, path) => invoke("sftp_delete", { session_id, path }),
+  sftpUpload: (session_id, local_paths, remote_dir) =>
+    invoke("sftp_upload", { session_id, local_paths, remote_dir }),
+  sftpPickUpload: (session_id, remote_dir) =>
+    invoke("sftp_pick_upload", { session_id, remote_dir }),
+  sftpDownload: (session_id, remote_paths) =>
+    invoke("sftp_download", { session_id, remote_paths }),
+  sftpCancel: (session_id, transfer_id) => invoke("sftp_cancel", { session_id, transfer_id }),
+  sftpReadText: (session_id, path) => invoke("sftp_read_text", { session_id, path }),
+  sftpWriteText: (session_id, path, content) =>
+    invoke("sftp_write_text", { session_id, path, content }),
+
   accountGet: () => invoke("account_get"),
   serversSet: (servers) => invoke("servers_set", { servers }),
   serverCheck: (url) => invoke("server_check", { url }),

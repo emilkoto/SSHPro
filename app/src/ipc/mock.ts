@@ -2,6 +2,7 @@
 // Nunca guarda los secretos que recibe: solo anota que "hay uno guardado".
 import type { Backend } from "./backend";
 import { createMockAccount, newPersonalTeam } from "./mockAccount";
+import { createMockSftp, type MockSftp } from "./mockSftp";
 import { clone, fakeFingerprint, sleep, uuid } from "./mockUtil";
 import type {
   Category,
@@ -33,6 +34,8 @@ type Session = {
   prompt: string;
   cols: number;
   rows: number;
+  /** Solo en sesiones SFTP, desde `sftp_ready`. */
+  sftp?: MockSftp;
 };
 
 export function createMockBackend(): Backend {
@@ -186,6 +189,7 @@ export function createMockBackend(): Backend {
     if (s.closed) return;
     s.closed = true;
     sessions.delete(s.id);
+    s.sftp?.dispose(); // cancela las transferencias en curso (emite antes del `closed`)
     s.emit({ type: "closed", reason, exit_status });
   }
 
@@ -275,6 +279,12 @@ export function createMockBackend(): Backend {
     }
 
     s.emit({ type: "status", stage: "connected", endpoint_label: endpoint.label });
+    if (req.kind === "sftp") {
+      s.sftp = createMockSftp(host.username, s.emit);
+      await sleep(150);
+      if (!s.closed) s.emit({ type: "sftp_ready", home: s.sftp.home });
+      return;
+    }
     s.shell = true;
     s.prompt = `\x1b[32m${host.username}@${host.name}\x1b[0m:\x1b[34m~\x1b[0m$ `;
     send(
@@ -283,6 +293,13 @@ export function createMockBackend(): Backend {
         `Esto es un eco local: escribe algo y pulsa Intro. Órdenes: help, size, exit.\r\n\r\n` +
         s.prompt,
     );
+  }
+
+  /** Los comandos `sftp_*` devuelven promesas que rechazan con un texto legible. */
+  function sftp(sessionId: Id): MockSftp {
+    const s = sessions.get(sessionId);
+    if (!s?.sftp) throw "La sesión SFTP no existe o ya terminó";
+    return s.sftp;
   }
 
   function handleInput(s: Session, data: string) {
@@ -482,5 +499,16 @@ export function createMockBackend(): Backend {
     async sessionAnswerSecret(sessionId, secret, remember) {
       sessions.get(sessionId)?.secretAnswer?.({ secret, remember });
     },
+
+    sftpList: async (sessionId, path) => sftp(sessionId).list(path),
+    sftpMkdir: async (sessionId, path) => sftp(sessionId).mkdir(path),
+    sftpRename: async (sessionId, from, to) => sftp(sessionId).rename(from, to),
+    sftpDelete: async (sessionId, path) => sftp(sessionId).remove(path),
+    sftpUpload: async (sessionId, localPaths, remoteDir) => sftp(sessionId).upload(localPaths, remoteDir),
+    sftpPickUpload: async (sessionId, remoteDir) => sftp(sessionId).pickUpload(remoteDir),
+    sftpDownload: async (sessionId, remotePaths) => sftp(sessionId).download(remotePaths),
+    sftpCancel: async (sessionId, transferId) => sftp(sessionId).cancel(transferId),
+    sftpReadText: async (sessionId, path) => sftp(sessionId).readText(path),
+    sftpWriteText: async (sessionId, path, content) => sftp(sessionId).writeText(path, content),
   };
 }

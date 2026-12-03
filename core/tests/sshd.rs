@@ -13,7 +13,10 @@ use std::time::Duration;
 use base64::Engine as _;
 use sshpro_core::model::{AuthMethod, EndpointInput, Host, HostInput, KnownHost};
 use sshpro_core::secrets::{MemoryStore, Secret, SecretStore};
-use sshpro_core::session::{Emit, OpenRequest, SecretKind, SessionEvent, SessionManager, Stage};
+use sshpro_core::session::{
+    Emit, OpenRequest, SecretKind, SessionEvent, SessionKind, SessionManager, Stage,
+};
+use sshpro_core::sftp::{EntryKind, Transfer, TransferState};
 use sshpro_core::store::Store;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
@@ -68,6 +71,7 @@ impl Sshd {
             .args(["-o", "UsePAM=no"])
             .args(["-o", "PasswordAuthentication=no"])
             .args(["-o", "KbdInteractiveAuthentication=no"])
+            .args(["-o", "Subsystem=sftp internal-sftp"])
             .arg("-o")
             .arg(format!(
                 "AuthorizedKeysFile={}",
@@ -163,6 +167,10 @@ impl Fixture {
     }
 
     fn open(&self) -> (uuid::Uuid, UnboundedReceiver<SessionEvent>) {
+        self.open_kind(SessionKind::Terminal)
+    }
+
+    fn open_kind(&self, kind: SessionKind) -> (uuid::Uuid, UnboundedReceiver<SessionEvent>) {
         let (tx, rx) = unbounded_channel();
         let emit: Emit = Arc::new(move |event| {
             let _ = tx.send(event);
@@ -173,6 +181,7 @@ impl Fixture {
                 OpenRequest {
                     host_id: self.host.id,
                     endpoint_id: None,
+                    kind,
                     cols: 80,
                     rows: 24,
                 },
@@ -556,4 +565,228 @@ async fn authenticates_with_a_key_saved_in_the_app() {
     fx.store.delete_key(key.id).unwrap();
     assert!(fx.store.vault().keys.is_empty());
     assert!(fx.store.key_material(key.id).is_err());
+}
+
+/// Waits for a transfer to finish and returns its final state.
+async fn finished(rx: &mut UnboundedReceiver<SessionEvent>, id: uuid::Uuid) -> Transfer {
+    until(rx, |e| match e {
+        SessionEvent::Transfer { transfer }
+            if transfer.id == id
+                && !matches!(
+                    transfer.state,
+                    TransferState::Queued | TransferState::Running
+                ) =>
+        {
+            Some(transfer.clone())
+        }
+        _ => None,
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sftp_browses_edits_and_transfers_files() {
+    let Some(sshd) = Sshd::start("").await else {
+        return;
+    };
+    let fx = Fixture::new(&sshd);
+    let (id, mut rx) = fx.open_kind(SessionKind::Sftp);
+    until(&mut rx, |e| {
+        matches!(e, SessionEvent::HostKeyPrompt { .. }).then_some(())
+    })
+    .await;
+    assert!(fx.manager.sftp(id).is_err(), "not ready before connecting");
+    fx.manager.answer_host_key(id, true).unwrap();
+    let home = until(&mut rx, |e| match e {
+        SessionEvent::SftpReady { home } => Some(home.clone()),
+        _ => None,
+    })
+    .await;
+    assert!(home.starts_with('/'));
+    let sftp = fx.manager.sftp(id).unwrap();
+
+    // The "server" is this machine: work inside a scratch directory.
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().canonicalize().unwrap();
+    let remote = |name: &str| format!("{}/{name}", root.display());
+
+    // --- Browsing ---
+    sftp.mkdir(&remote("docs")).await.unwrap();
+    sftp.write_text(&remote("b.txt"), "hola\n").await.unwrap();
+    sftp.write_text(&remote("A.txt"), "ñandú\n").await.unwrap();
+    std::os::unix::fs::symlink(root.join("docs"), root.join("enlace")).unwrap();
+    let listing = sftp
+        .list(&format!("{}/docs/..", root.display()))
+        .await
+        .unwrap();
+    assert_eq!(listing.path, root.display().to_string());
+    let seen: Vec<(&str, EntryKind)> = listing
+        .entries
+        .iter()
+        .map(|e| (e.name.as_str(), e.kind))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("docs", EntryKind::Dir),
+            ("enlace", EntryKind::Dir),
+            ("A.txt", EntryKind::File),
+            ("b.txt", EntryKind::File),
+        ]
+    );
+    let a = &listing.entries[2];
+    assert_eq!((a.size, a.path.as_str()), (8, remote("A.txt").as_str()));
+    assert!(a.modified.is_some() && a.permissions.is_some());
+    let missing = sftp
+        .list(&remote("no-existe"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(missing.contains("no existe"), "{missing}");
+
+    // --- Editing keeps the file's permissions ---
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(root.join("b.txt"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    let text = sftp.read_text(&remote("b.txt")).await.unwrap();
+    assert_eq!((text.content.as_str(), text.size), ("hola\n", 5));
+    sftp.write_text(&remote("b.txt"), "corto").await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("b.txt")).unwrap(),
+        "corto"
+    );
+    let mode = std::fs::metadata(root.join("b.txt"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    std::fs::write(root.join("binario"), [0xff, 0xfe, 0x00, 0x80]).unwrap();
+    let binary = sftp
+        .read_text(&remote("binario"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(binary.contains("no es texto"), "{binary}");
+    std::fs::write(root.join("enorme.log"), vec![b'x'; 2 * 1024 * 1024 + 1]).unwrap();
+    let big = sftp
+        .read_text(&remote("enorme.log"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(big.contains("demasiado grande"), "{big}");
+
+    // --- Rename refuses to overwrite ---
+    let clash = sftp.rename(&remote("A.txt"), &remote("b.txt")).await;
+    assert!(clash.unwrap_err().to_string().contains("Ya existe"));
+    sftp.rename(&remote("A.txt"), &remote("docs/a.txt"))
+        .await
+        .unwrap();
+    assert!(root.join("docs/a.txt").exists() && !root.join("A.txt").exists());
+
+    // --- Upload: a file and a whole folder ---
+    let local = tempfile::tempdir().unwrap();
+    let payload: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(local.path().join("grande.bin"), &payload).unwrap();
+    std::fs::create_dir_all(local.path().join("proyecto/src/vacía")).unwrap();
+    std::fs::write(local.path().join("proyecto/README.md"), "# hola").unwrap();
+    std::fs::write(local.path().join("proyecto/src/main.rs"), "fn main() {}").unwrap();
+    std::fs::write(root.join("grande.bin"), "se sobrescribe").unwrap();
+
+    let ids = sftp.upload(
+        vec![
+            local.path().join("grande.bin"),
+            local.path().join("proyecto"),
+        ],
+        &root.display().to_string(),
+    );
+    assert_eq!(ids.len(), 2);
+    // Two run at once, so they may finish in either order.
+    let mut pending = ids.clone();
+    while !pending.is_empty() {
+        let done = until(&mut rx, |e| match e {
+            SessionEvent::Transfer { transfer }
+                if pending.contains(&transfer.id)
+                    && !matches!(
+                        transfer.state,
+                        TransferState::Queued | TransferState::Running
+                    ) =>
+            {
+                Some(transfer.clone())
+            }
+            _ => None,
+        })
+        .await;
+        assert_eq!(done.state, TransferState::Done, "{:?}", done.error);
+        assert_eq!(done.transferred, done.total);
+        pending.retain(|id| *id != done.id);
+    }
+    assert_eq!(std::fs::read(root.join("grande.bin")).unwrap(), payload);
+    assert_eq!(
+        std::fs::read_to_string(root.join("proyecto/src/main.rs")).unwrap(),
+        "fn main() {}"
+    );
+    assert!(root.join("proyecto/src/vacía").is_dir());
+
+    let bad = sftp.upload(
+        vec![local.path().join("no-existe")],
+        &root.display().to_string(),
+    );
+    let failed = finished(&mut rx, bad[0]).await;
+    assert_eq!(failed.state, TransferState::Error);
+    assert!(failed.error.is_some());
+
+    // --- Download: never overwrites what is already there ---
+    let target = tempfile::tempdir().unwrap();
+    for expected in ["grande.bin", "grande (1).bin"] {
+        let ids = sftp.download(vec![remote("grande.bin")], target.path());
+        let done = finished(&mut rx, ids[0]).await;
+        assert_eq!(done.state, TransferState::Done, "{:?}", done.error);
+        assert_eq!(done.total, payload.len() as u64);
+        assert_eq!(
+            std::fs::read(target.path().join(expected)).unwrap(),
+            payload
+        );
+    }
+    let ids = sftp.download(vec![remote("proyecto")], target.path());
+    let done = finished(&mut rx, ids[0]).await;
+    assert_eq!(done.state, TransferState::Done, "{:?}", done.error);
+    assert_eq!(
+        std::fs::read_to_string(target.path().join("proyecto/README.md")).unwrap(),
+        "# hola"
+    );
+    assert!(target.path().join("proyecto/src/vacía").is_dir());
+
+    // --- Cancelling a download leaves no partial file ---
+    let huge = std::fs::File::create(root.join("gigante.img")).unwrap();
+    huge.set_len(512 * 1024 * 1024).unwrap();
+    let ids = sftp.download(vec![remote("gigante.img")], target.path());
+    until(&mut rx, |e| match e {
+        SessionEvent::Transfer { transfer }
+            if transfer.id == ids[0] && transfer.transferred > 0 =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    sftp.cancel(ids[0]);
+    let cancelled = finished(&mut rx, ids[0]).await;
+    assert_eq!(cancelled.state, TransferState::Cancelled);
+    assert!(!target.path().join("gigante.img").exists());
+
+    // --- Delete: recursive, and a link is removed without its target ---
+    sftp.delete(&remote("enlace")).await.unwrap();
+    assert!(
+        root.join("docs/a.txt").exists(),
+        "the link's target survives"
+    );
+    sftp.delete(&remote("proyecto")).await.unwrap();
+    assert!(!root.join("proyecto").exists());
+    sftp.delete(&remote("b.txt")).await.unwrap();
+    assert!(!root.join("b.txt").exists());
+
+    // --- Closing ---
+    fx.manager.close(id);
+    while !matches!(next(&mut rx).await, SessionEvent::Closed { .. }) {}
+    assert!(fx.manager.sftp(id).is_err());
 }

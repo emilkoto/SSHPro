@@ -13,6 +13,7 @@ use sshpro_core::model::{
 use sshpro_core::remote::Invite;
 use sshpro_core::secrets::{KeychainStore, Secret, SecretStore};
 use sshpro_core::session::{OpenRequest, SessionEvent, SessionManager};
+use sshpro_core::sftp::{Listing, TextFile};
 use sshpro_core::store::Store;
 use sshpro_core::sync::{SyncEngine, SyncEvent};
 use sshpro_core::CoreError;
@@ -207,6 +208,138 @@ fn session_answer_secret(
         .sessions
         .answer_secret(session_id, secret, remember)
         .map_err(message)
+}
+
+// ----- SFTP (docs/ipc.md) -----
+
+#[tauri::command(rename_all = "snake_case")]
+async fn sftp_list(
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    path: String,
+) -> CommandResult<Listing> {
+    let sftp = state.sessions.sftp(session_id).map_err(message)?;
+    sftp.list(&path).await.map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn sftp_mkdir(
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    path: String,
+) -> CommandResult<()> {
+    let sftp = state.sessions.sftp(session_id).map_err(message)?;
+    sftp.mkdir(&path).await.map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn sftp_rename(
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    from: String,
+    to: String,
+) -> CommandResult<()> {
+    let sftp = state.sessions.sftp(session_id).map_err(message)?;
+    sftp.rename(&from, &to).await.map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn sftp_delete(
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    path: String,
+) -> CommandResult<()> {
+    let sftp = state.sessions.sftp(session_id).map_err(message)?;
+    sftp.delete(&path).await.map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn sftp_upload(
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    local_paths: Vec<String>,
+    remote_dir: String,
+) -> CommandResult<Vec<Uuid>> {
+    let sftp = state.sessions.sftp(session_id).map_err(message)?;
+    let paths = local_paths.into_iter().map(Into::into).collect();
+    Ok(sftp.upload(paths, &remote_dir))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn sftp_pick_upload(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    remote_dir: String,
+) -> CommandResult<Vec<Uuid>> {
+    let sftp = state.sessions.sftp(session_id).map_err(message)?;
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Elige los archivos que quieres subir")
+        .blocking_pick_files()
+        .unwrap_or_default();
+    let paths = picked
+        .into_iter()
+        .filter_map(|file| file.into_path().ok())
+        .collect();
+    Ok(sftp.upload(paths, &remote_dir))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn sftp_download(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    remote_paths: Vec<String>,
+) -> CommandResult<Vec<Uuid>> {
+    let sftp = state.sessions.sftp(session_id).map_err(message)?;
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title("Elige dónde guardar la descarga");
+    if let Ok(downloads) = app.path().download_dir() {
+        dialog = dialog.set_directory(downloads);
+    }
+    let Some(folder) = dialog.blocking_pick_folder() else {
+        return Ok(Vec::new());
+    };
+    let folder = folder
+        .into_path()
+        .map_err(|e| format!("No se pudo usar esa carpeta: {e}"))?;
+    Ok(sftp.download(remote_paths, &folder))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn sftp_cancel(
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    transfer_id: Uuid,
+) -> CommandResult<()> {
+    let sftp = state.sessions.sftp(session_id).map_err(message)?;
+    sftp.cancel(transfer_id);
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn sftp_read_text(
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    path: String,
+) -> CommandResult<TextFile> {
+    let sftp = state.sessions.sftp(session_id).map_err(message)?;
+    sftp.read_text(&path).await.map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn sftp_write_text(
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    path: String,
+    content: String,
+) -> CommandResult<()> {
+    let sftp = state.sessions.sftp(session_id).map_err(message)?;
+    sftp.write_text(&path, &content).await.map_err(message)
 }
 
 // ----- account, teams and sync (docs/ipc.md) -----
@@ -500,6 +633,16 @@ pub fn run() {
             session_close,
             session_answer_host_key,
             session_answer_secret,
+            sftp_list,
+            sftp_mkdir,
+            sftp_rename,
+            sftp_delete,
+            sftp_upload,
+            sftp_pick_upload,
+            sftp_download,
+            sftp_cancel,
+            sftp_read_text,
+            sftp_write_text,
             account_get,
             servers_set,
             server_check,

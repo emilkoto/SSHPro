@@ -1,24 +1,16 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, type CSSProperties } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import {
-  backend,
-  base64ToBytes,
-  errorMessage,
-  type HostKeyPromptEvent,
-  type Id,
-  type SecretPromptEvent,
-  type SessionEvent,
-  type SessionStage,
-} from "../ipc";
-import { IconClose, IconRefresh, IconSplitDown, IconSplitRight } from "../icons";
+import { backend, base64ToBytes, type Id, type SessionEvent } from "../ipc";
+import { IconClose, IconSftp, IconSplitDown, IconSplitRight } from "../icons";
 import type { SplitDir } from "../layout";
 import { SHORTCUT_LABEL } from "../shortcuts";
-import { HostKeyDialog, SecretDialog } from "./Prompts";
+import { useSession, type TabState } from "../useSession";
+import { ClosedBar, SessionOverlay } from "./SessionChrome";
 
-export type TabState = "connecting" | "attention" | "connected" | "closed";
+export type { TabState };
 
 type Props = {
   hostId: Id;
@@ -34,13 +26,13 @@ type Props = {
   style: CSSProperties;
   onFocus: () => void;
   onSplit: (dir: SplitDir) => void;
+  /** Abre un panel SFTP del mismo host; recibe la etiqueta del endpoint en uso. */
+  onOpenSftp: (endpointLabel: string | null) => void;
   onClose: () => void;
   onStateChange: (state: TabState) => void;
   /** La sesión llegó a `connected` (el llavero puede haber cambiado). */
   onConnected: () => void;
 };
-
-type Closed = { reason: string | null; exit_status: number | null };
 
 const THEME = {
   background: "#101217",
@@ -66,19 +58,6 @@ const THEME = {
   brightWhite: "#f4f6fa",
 };
 
-function stageText(stage: SessionStage | null, label: string | null): string {
-  switch (stage) {
-    case "probing":
-      return "Buscando un endpoint alcanzable…";
-    case "connecting":
-      return label ? `Conectando por ${label}…` : "Conectando…";
-    case "authenticating":
-      return "Autenticando…";
-    default:
-      return "Iniciando sesión…";
-  }
-}
-
 const ignore = () => {};
 
 export function TerminalPane({
@@ -91,6 +70,7 @@ export function TerminalPane({
   style,
   onFocus,
   onSplit,
+  onOpenSftp,
   onClose,
   onStateChange,
   onConnected,
@@ -98,33 +78,28 @@ export function TerminalPane({
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
-  /** Sesión viva del intento actual; null si no hay o ya terminó. */
-  const sessionRef = useRef<Promise<Id> | null>(null);
-  const cancelRef = useRef<() => void>(ignore);
   const hasFocus = visible && focused;
   const hasFocusRef = useRef(hasFocus);
   hasFocusRef.current = hasFocus;
-
-  const [attempt, setAttempt] = useState(0);
-  const [status, setStatus] = useState<{ stage: SessionStage; label: string | null } | null>(null);
-  const [closed, setClosed] = useState<Closed | null>(null);
-  const [hostKey, setHostKey] = useState<HostKeyPromptEvent | null>(null);
-  const [secret, setSecret] = useState<{ prompt: SecretPromptEvent; n: number } | null>(null);
-
-  const connected = status?.stage === "connected" && !closed;
-  const tabState: TabState = closed
-    ? "closed"
-    : hostKey || secret
-      ? "attention"
-      : connected
-        ? "connected"
-        : "connecting";
-
-  const onStateChangeRef = useRef(onStateChange);
-  onStateChangeRef.current = onStateChange;
   const onConnectedRef = useRef(onConnected);
   onConnectedRef.current = onConnected;
-  useEffect(() => onStateChangeRef.current(tabState), [tabState]);
+
+  const session = useSession({
+    hostId,
+    endpointId,
+    kind: "terminal",
+    size: () => ({ cols: termRef.current?.cols ?? 80, rows: termRef.current?.rows ?? 24 }),
+    onStateChange,
+    onEvent: (ev: SessionEvent) => {
+      if (ev.type === "status" && ev.stage === "connected") {
+        onConnectedRef.current();
+        if (hasFocusRef.current) termRef.current?.focus();
+      } else if (ev.type === "data") {
+        termRef.current?.write(base64ToBytes(ev.data));
+      }
+    },
+  });
+  const { sessionRef, status, closed, hostKey, secret, connected, tabState } = session;
 
   const fit = useCallback(() => {
     const el = containerRef.current;
@@ -194,84 +169,6 @@ export function TerminalPane({
     };
   }, [fit]);
 
-  // Sesión: una por intento (el primero y cada "Reconectar").
-  useEffect(() => {
-    let disposed = false; // el efecto se desmontó: ignorar todo
-    let ended = false; // la sesión ya no existe en el núcleo
-    let promise: Promise<Id> | null = null;
-
-    setStatus(null);
-    setClosed(null);
-    setHostKey(null);
-    setSecret(null);
-
-    const finish = (info: Closed) => {
-      if (ended) return;
-      ended = true;
-      if (sessionRef.current === promise) sessionRef.current = null;
-      setHostKey(null);
-      setSecret(null);
-      setClosed(info);
-    };
-
-    const onEvent = (ev: SessionEvent) => {
-      if (disposed || ended) return;
-      switch (ev.type) {
-        case "status":
-          setStatus({ stage: ev.stage, label: ev.endpoint_label });
-          if (ev.stage === "connected") {
-            onConnectedRef.current();
-            if (hasFocusRef.current) termRef.current?.focus();
-          }
-          break;
-        case "host_key_prompt":
-          setHostKey(ev);
-          break;
-        case "secret_prompt":
-          setSecret((prev) => ({ prompt: ev, n: (prev?.n ?? 0) + 1 }));
-          break;
-        case "data":
-          termRef.current?.write(base64ToBytes(ev.data));
-          break;
-        case "closed":
-          finish({ reason: ev.reason, exit_status: ev.exit_status });
-          break;
-      }
-    };
-
-    // Aplazado un tick: en desarrollo, StrictMode monta y desmonta el efecto
-    // dos veces y así no se abre una conexión real de más.
-    const timer = window.setTimeout(() => {
-      const term = termRef.current;
-      promise = backend.sessionOpen(
-        { host_id: hostId, endpoint_id: endpointId, cols: term?.cols ?? 80, rows: term?.rows ?? 24 },
-        onEvent,
-      );
-      sessionRef.current = promise;
-      promise.catch((e) => {
-        if (!disposed) finish({ reason: errorMessage(e), exit_status: null });
-      });
-    }, 0);
-
-    const closeSession = () => {
-      if (promise && !ended) promise.then((id) => backend.sessionClose(id)).catch(ignore);
-    };
-
-    cancelRef.current = () => {
-      closeSession();
-      finish({ reason: "Conexión cancelada.", exit_status: null });
-    };
-
-    return () => {
-      disposed = true;
-      window.clearTimeout(timer);
-      closeSession();
-      ended = true;
-      if (sessionRef.current === promise) sessionRef.current = null;
-      cancelRef.current = ignore;
-    };
-  }, [attempt, hostId, endpointId]);
-
   // Al volver a mostrarse la pestaña: reajustar (estaba oculta).
   useEffect(() => {
     if (!visible) return;
@@ -290,21 +187,9 @@ export function TerminalPane({
     return () => cancelAnimationFrame(frame);
   }, [hasFocus, promptOpen, closed]);
 
-  const answerHostKey = (accept: boolean) => {
-    setHostKey(null);
-    sessionRef.current?.then((id) => backend.sessionAnswerHostKey(id, accept)).catch(ignore);
-  };
-
-  const answerSecret = (value: string | null, remember: boolean) => {
-    setSecret(null);
-    sessionRef.current
-      ?.then((id) => backend.sessionAnswerSecret(id, value, remember))
-      .catch(ignore);
-  };
-
   const reconnect = () => {
     termRef.current?.write("\r\n\x1b[2m── reconectando ──\x1b[0m\r\n");
-    setAttempt((n) => n + 1);
+    session.reconnect();
   };
 
   return (
@@ -318,6 +203,16 @@ export function TerminalPane({
       <header className="pane-head">
         <span className={`dot dot--${tabState}`} aria-hidden="true" />
         <span className="pane-head__title">{hostName}</span>
+        {connected && (
+          <button
+            className="icon-btn"
+            title="Abrir SFTP de este host en un panel al lado"
+            aria-label={`Abrir SFTP de ${hostName}`}
+            onClick={() => onOpenSftp(status?.label ?? null)}
+          >
+            <IconSftp size={14} />
+          </button>
+        )}
         <button
           className="icon-btn"
           title={`Dividir a la derecha (${SHORTCUT_LABEL.splitRight})`}
@@ -346,51 +241,22 @@ export function TerminalPane({
       <div className="terminal-pane__screen">
         <div ref={containerRef} className="terminal-pane__xterm" />
 
-        {!connected && !closed && !promptOpen && (
-          <div className="terminal-overlay" role="status">
-            <div className="terminal-overlay__card">
-              <span className="spinner" aria-hidden="true" />
-              <div>
-                <div className="terminal-overlay__title">{hostName}</div>
-                <div className="muted">{stageText(status?.stage ?? null, status?.label ?? null)}</div>
-              </div>
-              <button className="btn btn--sm" onClick={() => cancelRef.current()}>
-                Cancelar
-              </button>
-            </div>
-          </div>
-        )}
-
-        {visible && hostKey && (
-          <HostKeyDialog prompt={hostKey} active={focused} onAnswer={answerHostKey} />
-        )}
-        {visible && secret && !hostKey && (
-          <SecretDialog
-            key={secret.n}
-            active={focused}
-            prompt={secret.prompt}
-            hostName={hostName}
-            onAnswer={answerSecret}
-          />
-        )}
+        <SessionOverlay
+          hostName={hostName}
+          visible={visible}
+          focused={focused}
+          connected={connected}
+          closed={closed}
+          status={status}
+          hostKey={hostKey}
+          secret={secret}
+          onCancel={session.cancel}
+          onAnswerHostKey={session.answerHostKey}
+          onAnswerSecret={session.answerSecret}
+        />
       </div>
 
-      {closed && (
-        <div className={`closed-bar${closed.reason ? " closed-bar--error" : ""}`} role="status">
-          <div className="closed-bar__text">
-            <strong>Sesión cerrada</strong>
-            <span>
-              {closed.reason ??
-                (closed.exit_status !== null
-                  ? `El servidor terminó la sesión (código de salida ${closed.exit_status}).`
-                  : "La conexión ha terminado.")}
-            </span>
-          </div>
-          <button className="btn btn--primary btn--sm" onClick={reconnect} autoFocus={hasFocus}>
-            <IconRefresh /> Reconectar
-          </button>
-        </div>
-      )}
+      {closed && <ClosedBar closed={closed} autoFocus={hasFocus} onReconnect={reconnect} />}
     </section>
   );
 }

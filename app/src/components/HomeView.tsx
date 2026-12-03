@@ -1,6 +1,6 @@
 import { useState, type MouseEvent } from "react";
 import type { Host, Id, Vault } from "../ipc";
-import { IconHost, IconMore, IconPlug, IconPlus } from "../icons";
+import { IconHost, IconMore, IconPlug, IconPlus, IconSftp } from "../icons";
 import { ContextMenu, type MenuState } from "./ContextMenu";
 import { endpointText, hostMenuItems, type HostActions } from "./hostMenu";
 
@@ -121,6 +121,14 @@ export function HomeView(props: Props) {
                   onDoubleClick={(e) => e.stopPropagation()}
                 >
                   <IconPlug /> Conectar
+                </button>
+                <button
+                  className="btn btn--sm"
+                  title="Abrir el explorador de archivos (SFTP)"
+                  onClick={() => props.onOpenSftp(host, null)}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                >
+                  <IconSftp /> Abrir SFTP
                 </button>
               </footer>
             </article>

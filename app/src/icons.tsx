@@ -169,3 +169,53 @@ export const IconLock = (p: P) => (
     <path d="M5.25 7.25v-2a2.75 2.75 0 015.5 0v2" />
   </Svg>
 );
+export const IconSftp = (p: P) => (
+  <Svg {...p}>
+    <path d="M1.75 4.25c0-.55.45-1 1-1h3.1l1.4 1.5h6c.55 0 1 .45 1 1v6c0 .55-.45 1-1 1H2.75c-.55 0-1-.45-1-1z" />
+    <path d="M6.25 9.75v-3M5 7.75l1.25-1.25L7.5 7.75M9.75 7.25v3M8.5 9l1.25 1.25L11 9" />
+  </Svg>
+);
+export const IconFile = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 1.75h5l3.25 3.25v8.25c0 .55-.45 1-1 1H4c-.55 0-1-.45-1-1V2.75c0-.55.45-1 1-1z" />
+    <path d="M8.75 1.75v3.5h3.5" />
+  </Svg>
+);
+export const IconFileText = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 1.75h5l3.25 3.25v8.25c0 .55-.45 1-1 1H4c-.55 0-1-.45-1-1V2.75c0-.55.45-1 1-1z" />
+    <path d="M8.75 1.75v3.5h3.5M5.5 8.5h5M5.5 11h3.5" />
+  </Svg>
+);
+export const IconLink = (p: P) => (
+  <Svg {...p}>
+    <path d="M6.75 9.25a2.75 2.75 0 003.9 0l2.1-2.1a2.75 2.75 0 00-3.9-3.9l-.6.6" />
+    <path d="M9.25 6.75a2.75 2.75 0 00-3.9 0l-2.1 2.1a2.75 2.75 0 003.9 3.9l.6-.6" />
+  </Svg>
+);
+export const IconHome = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.25 7.5L8 2.5l5.75 5M3.75 6.5v6.75h3v-3.5h2.5v3.5h3V6.5" />
+  </Svg>
+);
+export const IconEye = (p: P) => (
+  <Svg {...p}>
+    <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
+    <circle cx="8" cy="8" r="2" />
+  </Svg>
+);
+export const IconUpload = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 10.5v-8M4.75 5.5L8 2.25l3.25 3.25M2.75 10.5v2c0 .55.45 1 1 1h8.5c.55 0 1-.45 1-1v-2" />
+  </Svg>
+);
+export const IconDownload = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 2.25v8M4.75 7.25L8 10.5l3.25-3.25M2.75 10.5v2c0 .55.45 1 1 1h8.5c.55 0 1-.45 1-1v-2" />
+  </Svg>
+);
+export const IconWrap = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.5 3.75h11M2.5 7.75h8.75a2.25 2.25 0 010 4.5H8.5M10 10.5l-1.75 1.75L10 14M2.5 11.75h3" />
+  </Svg>
+);

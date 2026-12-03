@@ -120,11 +120,16 @@ export type Invite = { token: string; expires_at: string };
 
 export type AppInfo = { version: string; core_version: string };
 
+export type SessionKind = "terminal" | "sftp";
+
 export type SessionRequest = {
   host_id: Id;
   endpoint_id: Id | null;
+  /** Se ignoran en una sesión SFTP. */
   cols: number;
   rows: number;
+  /** Por defecto "terminal". */
+  kind?: SessionKind;
 };
 
 export type SessionStage = "probing" | "connecting" | "authenticating" | "connected";
@@ -149,4 +154,43 @@ export type SessionEvent =
   | HostKeyPromptEvent
   | SecretPromptEvent
   | { type: "data"; data: string }
-  | { type: "closed"; reason: string | null; exit_status: number | null };
+  | { type: "closed"; reason: string | null; exit_status: number | null }
+  // Solo en sesiones SFTP:
+  | { type: "sftp_ready"; home: string }
+  | { type: "transfer"; transfer: Transfer };
+
+export type FileKind = "file" | "dir" | "symlink" | "other";
+
+export type FileEntry = {
+  name: string;
+  /** Ruta absoluta en el servidor. */
+  path: string;
+  kind: FileKind;
+  /** Bytes. */
+  size: number;
+  /** Segundos Unix. */
+  modified: number | null;
+  /** Bits de modo Unix (0o644 = 420). */
+  permissions: number | null;
+};
+
+export type TransferState = "queued" | "running" | "done" | "error" | "cancelled";
+
+export type Transfer = {
+  id: Id;
+  direction: "upload" | "download";
+  /** Nombre del archivo o carpeta de primer nivel. */
+  name: string;
+  local_path: string;
+  remote_path: string;
+  state: TransferState;
+  /** Bytes. */
+  transferred: number;
+  /** Bytes (de una carpeta: suma de sus archivos). */
+  total: number;
+  error: string | null;
+};
+
+/** `path` es la ruta canónica; las carpetas van primero, por nombre. */
+export type SftpListing = { path: string; entries: FileEntry[] };
+export type SftpText = { content: string; size: number; modified: number | null };

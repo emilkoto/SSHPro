@@ -232,3 +232,58 @@ type TeamGrant = { team_id: Id; role: Role };
 | `team_delete` | `{ id: Id }` | `void` — solo `admin`; no aplica al personal |
 
 Mientras `must_change_password` sea verdadero no hay sincronización: la interfaz debe mostrar, sin poder cerrarla, la pantalla de «elige tu contraseña» (temporal + nueva + repetir) y después la clave de recuperación. Un usuario desactivado ve el error al iniciar sesión o como `sync_status` de error.
+
+## SFTP y editor de archivos
+
+Una sesión SFTP es una sesión más: se abre con `session_open` añadiendo `kind: "sftp"` a `request` (`cols` y `rows` se ignoran; por defecto `kind` es `"terminal"`). Comparte con el terminal los eventos `status`, `host_key_prompt`, `secret_prompt` y `closed`, y los comandos `session_answer_host_key`, `session_answer_secret` y `session_close`. No emite `data`.
+
+Eventos propios (por el mismo canal):
+
+```ts
+type SessionEvent = ...
+  | { type: "sftp_ready"; home: string }          // tras status "connected": ya se puede listar; home = carpeta inicial
+  | { type: "transfer"; transfer: Transfer };     // alta y cada avance de una transferencia
+
+type FileEntry = {
+  name: string;
+  path: string;                 // ruta absoluta en el servidor
+  kind: "file" | "dir" | "symlink" | "other";
+  size: number;                 // bytes
+  modified: number | null;      // segundos Unix
+  permissions: number | null;   // bits de modo Unix (p. ej. 0o644 = 420)
+};
+
+type Transfer = {
+  id: Id;
+  direction: "upload" | "download";
+  name: string;                 // nombre del archivo o carpeta de primer nivel
+  local_path: string;
+  remote_path: string;
+  state: "queued" | "running" | "done" | "error" | "cancelled";
+  transferred: number;          // bytes
+  total: number;                // bytes (de una carpeta: suma de sus archivos)
+  error: string | null;
+};
+```
+
+| Comando | Argumentos | Devuelve |
+|---|---|---|
+| `sftp_list` | `{ session_id: Id; path: string }` | `{ path: string; entries: FileEntry[] }` — `path` canónico; carpetas primero, por nombre |
+| `sftp_mkdir` | `{ session_id; path }` | `void` |
+| `sftp_rename` | `{ session_id; from: string; to: string }` | `void` — también mueve |
+| `sftp_delete` | `{ session_id; path }` | `void` — las carpetas se borran con su contenido |
+| `sftp_upload` | `{ session_id; local_paths: string[]; remote_dir: string }` | `Id[]` — una transferencia por ruta; las carpetas suben completas. Para rutas soltadas desde Finder/Explorer |
+| `sftp_pick_upload` | `{ session_id; remote_dir: string }` | `Id[]` — abre el selector de archivos nativo (vacío si se cancela) |
+| `sftp_download` | `{ session_id; remote_paths: string[] }` | `Id[]` — abre el selector nativo de carpeta de destino (vacío si se cancela) |
+| `sftp_cancel` | `{ session_id; transfer_id: Id }` | `void` |
+| `sftp_read_text` | `{ session_id; path }` | `{ content: string; size: number; modified: number \| null }` — error si pasa de 2 MiB o no es texto UTF-8 |
+| `sftp_write_text` | `{ session_id; path; content: string }` | `void` — crea o sobrescribe, conservando permisos si existía |
+
+Reglas:
+
+- Las subidas **sobrescriben** lo que haya con el mismo nombre; las descargas nunca pisan un archivo local: añaden ` (1)`, ` (2)`…
+- Se ejecutan hasta 2 transferencias a la vez; el resto queda en `queued`.
+- Cada transferencia emite un `transfer` al crearse, avances como mucho cada ~150 ms y uno final (`done`, `error` o `cancelled`). Tras una subida terminada conviene volver a listar la carpeta.
+- Los errores de los comandos llegan como texto legible («No existe…», «Permiso denegado…»).
+- Arrastrar desde Finder/Explorer: la interfaz obtiene las rutas locales con `getCurrentWebview().onDragDropEvent` (`@tauri-apps/api/webview`) y llama a `sftp_upload`.
+- Al cerrar la sesión se cancelan sus transferencias en curso.

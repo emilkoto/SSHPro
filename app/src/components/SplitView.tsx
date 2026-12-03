@@ -1,5 +1,5 @@
 import { useMemo, useRef, type PointerEvent } from "react";
-import type { Id } from "../ipc";
+import type { Id, SessionKind } from "../ipc";
 import {
   clampRatio,
   computeLayout,
@@ -8,10 +8,12 @@ import {
   type PaneId,
   type SplitDir,
 } from "../layout";
+import { SftpPane } from "./SftpPane";
 import { TerminalPane, type TabState } from "./TerminalPane";
 
 export type Pane = {
   id: PaneId;
+  kind: SessionKind;
   hostId: Id;
   endpointId: Id | null;
   title: string;
@@ -27,6 +29,8 @@ type Props = {
   onFocusPane: (pane: PaneId) => void;
   onSplitPane: (pane: PaneId, dir: SplitDir) => void;
   onClosePane: (pane: PaneId) => void;
+  /** Abre un panel SFTP junto al terminal `pane`, por el endpoint con esa etiqueta. */
+  onOpenSftp: (pane: PaneId, endpointLabel: string | null) => void;
   onRatio: (splitId: string, ratio: number) => void;
   onPaneState: (pane: PaneId, state: TabState) => void;
   onConnected: () => void;
@@ -42,6 +46,7 @@ export function SplitView({
   onFocusPane,
   onSplitPane,
   onClosePane,
+  onOpenSftp,
   onRatio,
   onPaneState,
   onConnected,
@@ -66,21 +71,27 @@ export function SplitView({
       {panes.map((pane) => {
         const r = rects.get(pane.id);
         if (!r) return null;
-        return (
+        const common = {
+          hostId: pane.hostId,
+          endpointId: pane.endpointId,
+          hostName: pane.title,
+          visible,
+          focused: focused === pane.id,
+          multi: panes.length > 1,
+          style: { left: pct(r.x), top: pct(r.y), width: pct(r.w), height: pct(r.h) },
+          onFocus: () => onFocusPane(pane.id),
+          onSplit: (dir: SplitDir) => onSplitPane(pane.id, dir),
+          onClose: () => onClosePane(pane.id),
+          onStateChange: (state: TabState) => onPaneState(pane.id, state),
+          onConnected,
+        };
+        return pane.kind === "sftp" ? (
+          <SftpPane key={pane.id} {...common} />
+        ) : (
           <TerminalPane
             key={pane.id}
-            hostId={pane.hostId}
-            endpointId={pane.endpointId}
-            hostName={pane.title}
-            visible={visible}
-            focused={focused === pane.id}
-            multi={panes.length > 1}
-            style={{ left: pct(r.x), top: pct(r.y), width: pct(r.w), height: pct(r.h) }}
-            onFocus={() => onFocusPane(pane.id)}
-            onSplit={(dir) => onSplitPane(pane.id, dir)}
-            onClose={() => onClosePane(pane.id)}
-            onStateChange={(state) => onPaneState(pane.id, state)}
-            onConnected={onConnected}
+            {...common}
+            onOpenSftp={(label) => onOpenSftp(pane.id, label)}
           />
         );
       })}

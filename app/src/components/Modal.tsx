@@ -16,6 +16,10 @@ type Props = {
    * panel que no es el activo). Toma el foco en cuanto pasa a true.
    */
   active?: boolean;
+  /** false: Escape no cierra; lo gestiona el contenido (p. ej. un editor con su propia búsqueda). */
+  escape?: boolean;
+  /** Clase extra para la caja del diálogo. */
+  className?: string;
 };
 
 const FOCUSABLE =
@@ -31,6 +35,8 @@ export function Modal({
   width = 460,
   icon,
   active = true,
+  escape = true,
+  className,
 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -77,6 +83,7 @@ export function Modal({
         if (!orphan || shadowed || !active) return;
       }
       if (e.key === "Escape") {
+        if (!escape) return;
         e.preventDefault();
         e.stopPropagation();
         onCloseRef.current();
@@ -100,7 +107,7 @@ export function Modal({
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [scope, active]);
+  }, [scope, active, escape]);
 
   return (
     <div
@@ -111,7 +118,7 @@ export function Modal({
     >
       <div
         ref={ref}
-        className={`modal modal--${tone}`}
+        className={`modal modal--${tone}${className ? ` ${className}` : ""}`}
         style={{ width: `min(${width}px, 100%)` }}
         role="dialog"
         aria-modal="true"

@@ -15,6 +15,7 @@ use base64::Engine as _;
 use russh::client;
 use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey};
 use russh::{ChannelMsg, Disconnect};
+use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Notify};
@@ -24,6 +25,7 @@ use crate::error::{CoreError, Result};
 use crate::model::{AuthMethod, Endpoint, Host, KnownHost};
 use crate::probe;
 use crate::secrets::{Secret, SecretStore};
+use crate::sftp::{Sftp, Transfer};
 use crate::store::Store;
 
 const TERM: &str = "xterm-256color";
@@ -73,6 +75,22 @@ pub enum SessionEvent {
         reason: Option<String>,
         exit_status: Option<u32>,
     },
+    /// An SFTP session is ready to browse; `home` is where to start.
+    SftpReady {
+        home: String,
+    },
+    /// A file transfer was queued or made progress.
+    Transfer {
+        transfer: Transfer,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionKind {
+    #[default]
+    Terminal,
+    Sftp,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -81,7 +99,12 @@ pub struct OpenRequest {
     /// `None` = pick the first reachable endpoint by priority.
     #[serde(default)]
     pub endpoint_id: Option<Uuid>,
+    #[serde(default)]
+    pub kind: SessionKind,
+    /// Terminal size; ignored by SFTP sessions.
+    #[serde(default)]
     pub cols: u32,
+    #[serde(default)]
     pub rows: u32,
 }
 
@@ -102,7 +125,11 @@ struct SessionHandle {
     host_key: mpsc::Sender<bool>,
     secret: mpsc::Sender<SecretAnswer>,
     cancel: Arc<Notify>,
+    /// Filled once an SFTP session is ready.
+    sftp: SftpSlot,
 }
+
+type SftpSlot = Arc<Mutex<Option<Arc<Sftp>>>>;
 
 type Sessions = Arc<Mutex<HashMap<Uuid, SessionHandle>>>;
 
@@ -139,6 +166,7 @@ impl SessionManager {
         let (host_key_tx, host_key_rx) = mpsc::channel(1);
         let (secret_tx, secret_rx) = mpsc::channel(1);
         let cancel = Arc::new(Notify::new());
+        let sftp_slot = SftpSlot::default();
 
         lock(&self.sessions).insert(
             id,
@@ -147,6 +175,7 @@ impl SessionManager {
                 host_key: host_key_tx,
                 secret: secret_tx,
                 cancel: cancel.clone(),
+                sftp: sftp_slot.clone(),
             },
         );
 
@@ -158,6 +187,7 @@ impl SessionManager {
             emit: emit.clone(),
             input: input_rx,
             secret_answers: secret_rx,
+            sftp: sftp_slot.clone(),
         };
         let sessions = self.sessions.clone();
 
@@ -167,6 +197,11 @@ impl SessionManager {
                 _ = cancel.notified() => Err(CoreError::Cancelled),
             };
             lock(&sessions).remove(&id);
+            // Dropping the task closed the connection; stop its transfers.
+            let sftp = sftp_slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(sftp) = sftp {
+                sftp.shutdown();
+            }
             emit(match outcome {
                 Ok(exit_status) => SessionEvent::Closed {
                     reason: None,
@@ -229,6 +264,14 @@ impl SessionManager {
         Ok(())
     }
 
+    /// The SFTP side of a session of kind `sftp`, once it is ready.
+    pub fn sftp(&self, session_id: Uuid) -> Result<Arc<Sftp>> {
+        lock(&self.sessions)
+            .get(&session_id)
+            .and_then(|s| s.sftp.lock().unwrap_or_else(|e| e.into_inner()).clone())
+            .ok_or(CoreError::NotFound("sesión SFTP"))
+    }
+
     pub fn active_sessions(&self) -> usize {
         lock(&self.sessions).len()
     }
@@ -246,6 +289,7 @@ struct SessionTask {
     emit: Emit,
     input: mpsc::UnboundedReceiver<Input>,
     secret_answers: mpsc::Receiver<SecretAnswer>,
+    sftp: SftpSlot,
 }
 
 impl SessionTask {
@@ -271,6 +315,10 @@ impl SessionTask {
 
         self.status(Stage::Authenticating, Some(&endpoint));
         self.authenticate(&mut session).await?;
+
+        if self.request.kind == SessionKind::Sftp {
+            return self.run_sftp(session, &endpoint).await;
+        }
 
         let mut channel = session.channel_open_session().await?;
         channel
@@ -303,6 +351,30 @@ impl SessionTask {
             .disconnect(Disconnect::ByApplication, "", "en")
             .await;
         Ok(exit_status)
+    }
+
+    /// Opens the `sftp` subsystem and keeps the connection alive while the
+    /// UI works through [`SessionManager::sftp`].
+    async fn run_sftp(
+        &mut self,
+        session: client::Handle<ClientHandler>,
+        endpoint: &Endpoint,
+    ) -> Result<Option<u32>> {
+        let channel = session.channel_open_session().await?;
+        channel.request_subsystem(true, "sftp").await?;
+        let sftp = SftpSession::new(channel.into_stream())
+            .await
+            .map_err(|e| CoreError::Sftp(format!("El servidor no ofrece SFTP ({e})")))?;
+        let sftp = Sftp::new(sftp, self.emit.clone());
+        let home = sftp.home().await;
+        *self.sftp.lock().unwrap_or_else(|e| e.into_inner()) = Some(sftp);
+        self.status(Stage::Connected, Some(endpoint));
+        (self.emit)(SessionEvent::SftpReady { home });
+
+        while !session.is_closed() {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        Err(CoreError::Sftp("Se perdió la conexión".to_string()))
     }
 
     async fn reach(&self) -> Result<(Endpoint, TcpStream)> {

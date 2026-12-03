@@ -40,6 +40,10 @@ pub enum CoreError {
     #[error("Error SSH: {0}")]
     Ssh(#[from] russh::Error),
 
+    /// A failed file operation; the message is already user-facing.
+    #[error("{0}")]
+    Sftp(String),
+
     #[error("No se pudo contactar con el servidor: {0}")]
     Network(String),
 

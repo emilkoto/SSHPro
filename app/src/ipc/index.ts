@@ -5,7 +5,8 @@ import { tauriBackend } from "./tauri";
 export type * from "./types";
 export type { Backend } from "./backend";
 
-const insideTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+/** La interfaz corre dentro de la ventana de Tauri (no en un navegador con el núcleo simulado). */
+export const insideTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 /** Fuera de Tauri (navegador con `npm run dev`) se usa el núcleo simulado en memoria. */
 export const backend: Backend = insideTauri ? tauriBackend : createMockBackend();

@@ -14,6 +14,8 @@ import type {
   ServerInfo,
   SessionEvent,
   SessionRequest,
+  SftpListing,
+  SftpText,
   SshKey,
   SyncStatus,
   Team,
@@ -51,6 +53,25 @@ export interface Backend {
   sessionClose(sessionId: Id): Promise<void>;
   sessionAnswerHostKey(sessionId: Id, accept: boolean): Promise<void>;
   sessionAnswerSecret(sessionId: Id, secret: string | null, remember: boolean): Promise<void>;
+
+  // SFTP: `sessionId` es el de una sesión abierta con `kind: "sftp"`, después de `sftp_ready`.
+  sftpList(sessionId: Id, path: string): Promise<SftpListing>;
+  sftpMkdir(sessionId: Id, path: string): Promise<void>;
+  /** También mueve. */
+  sftpRename(sessionId: Id, from: string, to: string): Promise<void>;
+  /** Las carpetas se borran con su contenido. */
+  sftpDelete(sessionId: Id, path: string): Promise<void>;
+  /** Una transferencia por ruta local; devuelve sus ids. El avance llega por el evento `transfer`. */
+  sftpUpload(sessionId: Id, localPaths: string[], remoteDir: string): Promise<Id[]>;
+  /** Abre el selector de archivos nativo; vacío si se cancela. */
+  sftpPickUpload(sessionId: Id, remoteDir: string): Promise<Id[]>;
+  /** Abre el selector nativo de carpeta de destino; vacío si se cancela. */
+  sftpDownload(sessionId: Id, remotePaths: string[]): Promise<Id[]>;
+  sftpCancel(sessionId: Id, transferId: Id): Promise<void>;
+  /** Rechaza si pasa de 2 MiB o no es texto UTF-8. */
+  sftpReadText(sessionId: Id, path: string): Promise<SftpText>;
+  /** Crea o sobrescribe, conservando permisos si existía. */
+  sftpWriteText(sessionId: Id, path: string, content: string): Promise<void>;
 
   accountGet(): Promise<AccountState>;
   serversSet(servers: string[]): Promise<AccountState>;

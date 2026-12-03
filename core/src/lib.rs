@@ -15,6 +15,7 @@ pub mod probe;
 pub mod remote;
 pub mod secrets;
 pub mod session;
+pub mod sftp;
 pub mod store;
 pub mod sync;
 

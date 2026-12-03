@@ -7,10 +7,11 @@ import {
   type Category,
   type Host,
   type Id,
+  type SessionKind,
   type SyncStatus,
   type Vault,
 } from "./ipc";
-import { IconClose, IconGrid } from "./icons";
+import { IconClose, IconGrid, IconSftp } from "./icons";
 import { AccountDialog } from "./components/AccountDialog";
 import { AdminDialog, type AdminTab } from "./components/AdminDialog";
 import { CategoryDialog } from "./components/CategoryDialog";
@@ -49,8 +50,8 @@ type Tab = {
 const URGENCY: TabState[] = ["attention", "connecting", "closed", "connected"];
 const tabState = (tab: Tab): TabState =>
   URGENCY.find((s) => tab.panes.some((p) => p.state === s)) ?? "connected";
-const tabTitle = (tab: Tab): string =>
-  (tab.panes.find((p) => p.id === tab.focused) ?? tab.panes[0])?.title ?? "";
+const tabPane = (tab: Tab): Pane | undefined =>
+  tab.panes.find((p) => p.id === tab.focused) ?? tab.panes[0];
 
 const paneTitle = (host: Host, endpointId: Id | null): string => {
   const endpoint = endpointId ? host.endpoints.find((e) => e.id === endpointId) : undefined;
@@ -113,6 +114,8 @@ export function App() {
   dialogOpenRef.current = dialog !== null || locked;
   const accountRef = useRef(account);
   accountRef.current = account;
+  const vaultRef = useRef(vault);
+  vaultRef.current = vault;
 
   const reload = useCallback(async () => {
     try {
@@ -180,20 +183,29 @@ export function App() {
     return () => window.clearTimeout(t);
   }, [notice]);
 
-  const newPane = (host: Host, endpointId: Id | null): Pane => ({
+  const newPane = (host: Host, endpointId: Id | null, kind: SessionKind): Pane => ({
     id: `p${nextPane.current++}`,
+    kind,
     hostId: host.id,
     endpointId,
     title: paneTitle(host, endpointId),
     state: "connecting",
   });
 
-  const openHost = useCallback((host: Host, endpointId: Id | null) => {
+  const openSession = useCallback((host: Host, endpointId: Id | null, kind: SessionKind) => {
     const key = `t${nextTab.current++}`;
-    const pane = newPane(host, endpointId);
+    const pane = newPane(host, endpointId, kind);
     setTabs((prev) => [...prev, { key, layout: leaf(pane.id), panes: [pane], focused: pane.id }]);
     setActiveKey(key);
   }, []);
+  const openHost = useCallback(
+    (host: Host, endpointId: Id | null) => openSession(host, endpointId, "terminal"),
+    [openSession],
+  );
+  const openSftp = useCallback(
+    (host: Host, endpointId: Id | null) => openSession(host, endpointId, "sftp"),
+    [openSession],
+  );
 
   const updateTab = useCallback((key: string, fn: (tab: Tab) => Tab) => {
     setTabs((prev) => {
@@ -218,16 +230,32 @@ export function App() {
     setActiveKey((cur) => (cur === key ? (next[i]?.key ?? next[i - 1]?.key ?? null) : cur));
   }, []);
 
-  /** Divide `paneId` y pone al lado un panel nuevo (mismo host salvo que se indique otro). */
+  /**
+   * Divide `paneId` y pone al lado un panel nuevo: una copia del original (mismo host,
+   * endpoint y tipo), un terminal de otro host, o lo que indique `change`.
+   */
   const splitPane = useCallback(
-    (tabKey: string, paneId: PaneId, dir: SplitDir, other?: Host) => {
+    (
+      tabKey: string,
+      paneId: PaneId,
+      dir: SplitDir,
+      other?: Host,
+      change?: Partial<Pick<Pane, "kind" | "endpointId" | "title">>,
+    ) => {
       const id = `p${nextPane.current++}`;
       updateTab(tabKey, (tab) => {
         const source = tab.panes.find((p) => p.id === paneId);
         if (!source || tab.panes.some((p) => p.id === id)) return tab;
         const pane: Pane = other
-          ? { id, hostId: other.id, endpointId: null, title: paneTitle(other, null), state: "connecting" }
-          : { ...source, id, state: "connecting" };
+          ? {
+              id,
+              kind: "terminal",
+              hostId: other.id,
+              endpointId: null,
+              title: paneTitle(other, null),
+              state: "connecting",
+            }
+          : { ...source, ...change, id, state: "connecting" };
         return {
           ...tab,
           layout: splitLeaf(tab.layout, paneId, dir, id),
@@ -276,6 +304,28 @@ export function App() {
     [updateTab],
   );
 
+  /** SFTP junto a un terminal conectado: mismo host y, si se puede saber, mismo endpoint. */
+  const openSftpBeside = useCallback(
+    (tabKey: string, paneId: PaneId, endpointLabel: string | null) => {
+      const source = tabsRef.current.find((t) => t.key === tabKey)?.panes.find((p) => p.id === paneId);
+      if (!source) return;
+      const host = vaultRef.current?.hosts.find((h) => h.id === source.hostId);
+      // Un terminal en automático solo conoce la etiqueta del endpoint que eligió el núcleo:
+      // vale si identifica a uno solo; si no, el panel SFTP también va en automático.
+      let endpointId = source.endpointId;
+      if (endpointId === null && host && endpointLabel !== null) {
+        const matches = host.endpoints.filter((e) => e.label === endpointLabel);
+        if (matches.length === 1) endpointId = matches[0].id;
+      }
+      splitPane(tabKey, paneId, "row", undefined, {
+        kind: "sftp",
+        endpointId,
+        title: host ? paneTitle(host, endpointId) : source.title,
+      });
+    },
+    [splitPane],
+  );
+
   const openHostInSplit = useCallback(
     (host: Host) => {
       const tab = tabsRef.current.find((t) => t.key === activeKeyRef.current);
@@ -290,6 +340,8 @@ export function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       const command = matchPaneCommand(e);
       if (!command || dialogOpenRef.current) return;
+      // Con un diálogo de ventana abierto (p. ej. el editor de archivos) las teclas son suyas.
+      if (document.querySelector(".modal-backdrop--window")) return;
       const tab = tabsRef.current.find((t) => t.key === activeKeyRef.current);
       if (!tab) return;
       e.preventDefault();
@@ -383,6 +435,7 @@ export function App() {
   const readonly = team?.role === "readonly";
   const hostActions = {
     onOpenHost: openHost,
+    onOpenSftp: openSftp,
     onEditHost: readonly
       ? undefined
       : (host: Host) => setDialog({ kind: "host", host, categoryId: host.category_id }),
@@ -440,7 +493,9 @@ export function App() {
           </button>
           {tabs.map((tab) => {
             const state = tabState(tab);
-            const title = tabTitle(tab);
+            const pane = tabPane(tab);
+            const title = pane?.title ?? "";
+            const sftp = pane?.kind === "sftp";
             const count = tab.panes.length;
             return (
               <div
@@ -454,10 +509,16 @@ export function App() {
                   role="tab"
                   aria-selected={activeKey === tab.key}
                   className="tab__select"
-                  title={`${title} — ${STATE_LABEL[state]}${count > 1 ? ` · ${count} paneles` : ""}`}
+                  title={`${title}${sftp ? " (SFTP)" : ""} — ${STATE_LABEL[state]}${count > 1 ? ` · ${count} paneles` : ""}`}
                   onClick={() => setActiveKey(tab.key)}
                 >
                   <span className={`dot dot--${state}`} aria-hidden="true" />
+                  {sftp && (
+                    <span className="tab__kind">
+                      <IconSftp size={14} />
+                      <span className="sr-only">SFTP: </span>
+                    </span>
+                  )}
                   <span className="tab__title">{title}</span>
                   {count > 1 && (
                     <span className="tab__count" aria-label={`${count} paneles`}>
@@ -497,6 +558,7 @@ export function App() {
               onFocusPane={(pane) => focusPane(tab.key, pane)}
               onSplitPane={(pane, dir) => splitPane(tab.key, pane, dir)}
               onClosePane={(pane) => closePane(tab.key, pane)}
+              onOpenSftp={(pane, label) => openSftpBeside(tab.key, pane, label)}
               onRatio={(splitId, ratio) =>
                 updateTab(tab.key, (t) => {
                   const layout = setRatio(t.layout, splitId, ratio);
