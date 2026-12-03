@@ -127,3 +127,32 @@ export const IconSplitDown = (p: P) => (
     <path d="M1.75 8h12.5" />
   </Svg>
 );
+export const IconUser = (p: P) => (
+  <Svg {...p}>
+    <circle cx="8" cy="5.5" r="2.75" />
+    <path d="M2.75 13.5c.6-2.4 2.7-3.75 5.25-3.75s4.65 1.35 5.25 3.75" />
+  </Svg>
+);
+export const IconUsers = (p: P) => (
+  <Svg {...p}>
+    <circle cx="6" cy="5.75" r="2.25" />
+    <path d="M1.75 13c.45-2 2.1-3.25 4.25-3.25S9.8 11 10.25 13" />
+    <path d="M10.25 3.75a2.25 2.25 0 010 4.1M12 9.9c1.2.45 2 1.5 2.25 3.1" />
+  </Svg>
+);
+export const IconCheck = (p: P) => (
+  <Svg {...p}>
+    <path d="M3.25 8.5l3 3 6.5-7" />
+  </Svg>
+);
+export const IconCopy = (p: P) => (
+  <Svg {...p}>
+    <rect x="5.25" y="5.25" width="8" height="8" rx="1.5" />
+    <path d="M10.75 5V3.75c0-.55-.45-1-1-1h-6c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1H5" />
+  </Svg>
+);
+export const IconSelector = (p: P) => (
+  <Svg {...p}>
+    <path d="M5 6.25L8 3.5l3 2.75M5 9.75l3 2.75 3-2.75" />
+  </Svg>
+);

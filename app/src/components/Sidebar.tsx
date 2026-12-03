@@ -1,5 +1,5 @@
 import { useMemo, useState, type MouseEvent } from "react";
-import type { Category, Host, Id, Vault } from "../ipc";
+import type { AccountState, Category, Host, Id, SyncStatus, Team, Vault } from "../ipc";
 import {
   IconChevron,
   IconClose,
@@ -12,13 +12,27 @@ import {
   IconPlus,
   IconSearch,
   IconTrash,
+  IconUser,
 } from "../icons";
 import { childCategories } from "../tree";
 import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu";
 import { connectMenuItems, hostMenuItems, type HostActions } from "./hostMenu";
+import { SyncIndicator } from "./SyncIndicator";
+import { TeamSwitcher } from "./TeamSwitcher";
 
 type Props = HostActions & {
+  /** Solo el contenido del team seleccionado; `teams` va completo. */
   vault: Vault;
+  /** null solo si el núcleo no devuelve teams. */
+  team: Team | null;
+  /** El team seleccionado es de solo lectura: sin altas ni cambios. */
+  readonly: boolean;
+  onSelectTeam: (id: Id) => void;
+  onNewTeam: () => void;
+  onManageTeam: () => void;
+  account: AccountState | null;
+  sync: SyncStatus | null;
+  onOpenAccount: () => void;
   footer: string;
   onNewHost: (categoryId: Id | null) => void;
   onNewCategory: (parentId: Id | null) => void;
@@ -44,7 +58,8 @@ function matches(host: Host, q: string): boolean {
 }
 
 export function Sidebar(props: Props) {
-  const { vault, onOpenHost, onNewHost, onNewCategory, onEditCategory, onDeleteCategory } = props;
+  const { vault, team, readonly, account, sync } = props;
+  const { onOpenHost, onNewHost, onNewCategory, onEditCategory, onDeleteCategory } = props;
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<Id | null>(null);
@@ -174,7 +189,7 @@ export function Sidebar(props: Props) {
         <div
           className="row row--category"
           style={{ paddingLeft: 6 + depth * 14 }}
-          onContextMenu={(e) => openMenu(e, categoryItems(c))}
+          onContextMenu={readonly ? undefined : (e) => openMenu(e, categoryItems(c))}
         >
           <button className="row__toggle" aria-expanded={open} onClick={() => toggle(c.id)}>
             <span className={`chevron${open ? " is-open" : ""}`}>
@@ -185,14 +200,16 @@ export function Sidebar(props: Props) {
             </span>
             <span className="row__name">{c.name}</span>
           </button>
-          <button
-            className="icon-btn row__more"
-            title="Acciones"
-            aria-label={`Acciones de la categoría ${c.name}`}
-            onClick={(e) => openMenu(e, categoryItems(c), true)}
-          >
-            <IconMore />
-          </button>
+          {!readonly && (
+            <button
+              className="icon-btn row__more"
+              title="Acciones"
+              aria-label={`Acciones de la categoría ${c.name}`}
+              onClick={(e) => openMenu(e, categoryItems(c), true)}
+            >
+              <IconMore />
+            </button>
+          )}
         </div>
         {open && (
           <ul className="tree">
@@ -215,6 +232,15 @@ export function Sidebar(props: Props) {
   return (
     <aside className="sidebar">
       <div className="sidebar__top">
+        {team && (
+          <TeamSwitcher
+            teams={vault.teams}
+            team={team}
+            onSelect={props.onSelectTeam}
+            onNewTeam={props.onNewTeam}
+            onManageTeam={props.onManageTeam}
+          />
+        )}
         <label className="search">
           <IconSearch />
           <input
@@ -233,14 +259,18 @@ export function Sidebar(props: Props) {
             </button>
           )}
         </label>
-        <div className="sidebar__actions">
-          <button className="btn btn--primary btn--sm" onClick={() => onNewHost(null)}>
-            <IconPlus /> Host
-          </button>
-          <button className="btn btn--sm" onClick={() => onNewCategory(null)}>
-            <IconFolderPlus /> Categoría
-          </button>
-        </div>
+        {readonly ? (
+          <p className="sidebar__readonly">Team de solo lectura: puedes conectarte, no modificar.</p>
+        ) : (
+          <div className="sidebar__actions">
+            <button className="btn btn--primary btn--sm" onClick={() => onNewHost(null)}>
+              <IconPlus /> Host
+            </button>
+            <button className="btn btn--sm" onClick={() => onNewCategory(null)}>
+              <IconFolderPlus /> Categoría
+            </button>
+          </div>
+        )}
       </div>
 
       <nav className="sidebar__tree" aria-label="Hosts">
@@ -266,7 +296,11 @@ export function Sidebar(props: Props) {
         </ul>
         {total === 0 && (
           <p className="sidebar__empty">
-            {searching ? "Ningún host coincide con la búsqueda." : "Todavía no hay hosts."}
+            {searching
+              ? "Ningún host coincide con la búsqueda."
+              : vault.teams.length > 1
+                ? "Este team todavía no tiene hosts."
+                : "Todavía no hay hosts."}
           </p>
         )}
       </nav>
@@ -276,6 +310,23 @@ export function Sidebar(props: Props) {
         <span>Claves SSH</span>
         <span className="sidebar__count">{props.keyCount}</span>
       </button>
+      {account && sync && (
+        <button
+          className="sidebar__keys sidebar__account"
+          onClick={props.onOpenAccount}
+          title={
+            sync.message ??
+            (account.email
+              ? `${account.email} · cuenta y sincronización`
+              : "Sin cuenta: todo se guarda en este equipo")
+          }
+          aria-label={`Cuenta: ${account.email ?? "sin cuenta"}`}
+        >
+          <IconUser />
+          <span className="sidebar__email">{account.email ?? "Sin cuenta"}</span>
+          <SyncIndicator status={sync} />
+        </button>
+      )}
       <div className="sidebar__footer">{props.footer}</div>
 
       {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}

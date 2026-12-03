@@ -4,8 +4,9 @@ import type { MenuItem } from "./ContextMenu";
 
 export type HostActions = {
   onOpenHost: (host: Host, endpointId: Id | null) => void;
-  onEditHost: (host: Host) => void;
-  onDeleteHost: (host: Host) => void;
+  /** Sin estas dos acciones (team de solo lectura) el menú solo ofrece conectar. */
+  onEditHost?: (host: Host) => void;
+  onDeleteHost?: (host: Host) => void;
   /** Solo cuando hay una pestaña de terminal activa donde dividir. */
   onOpenHostInSplit?: (host: Host) => void;
 };
@@ -35,6 +36,8 @@ export function connectMenuItems(host: Host, a: HostActions): MenuItem[] {
 
 export function hostMenuItems(host: Host, a: HostActions): MenuItem[] {
   const split = a.onOpenHostInSplit;
+  const edit = a.onEditHost;
+  const remove = a.onDeleteHost;
   return [
     ...connectMenuItems(host, a),
     ...(split
@@ -46,8 +49,10 @@ export function hostMenuItems(host: Host, a: HostActions): MenuItem[] {
           },
         ]
       : []),
-    { kind: "separator" },
-    { label: "Editar…", icon: <IconEdit />, onSelect: () => a.onEditHost(host) },
-    { label: "Eliminar…", icon: <IconTrash />, danger: true, onSelect: () => a.onDeleteHost(host) },
+    ...(edit || remove ? [{ kind: "separator" } as const] : []),
+    ...(edit ? [{ label: "Editar…", icon: <IconEdit />, onSelect: () => edit(host) }] : []),
+    ...(remove
+      ? [{ label: "Eliminar…", icon: <IconTrash />, danger: true, onSelect: () => remove(host) }]
+      : []),
   ];
 }

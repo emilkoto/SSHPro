@@ -12,9 +12,11 @@ pub mod error;
 pub mod keys;
 pub mod model;
 pub mod probe;
+pub mod remote;
 pub mod secrets;
 pub mod session;
 pub mod store;
+pub mod sync;
 
 pub use error::{CoreError, Result};
 

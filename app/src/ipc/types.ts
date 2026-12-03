@@ -14,9 +14,15 @@ export type AuthMethod =
   | { type: "key"; key_id: Id } // clave guardada en la app
   | { type: "key_file"; path: string }; // archivo de este equipo
 
+export type Role = "admin" | "member" | "readonly";
+
+/** El team personal existe siempre (también sin cuenta) y va el primero. */
+export type Team = { id: Id; name: string; personal: boolean; role: Role };
+
 /** Clave privada importada. El contenido nunca sale del núcleo. */
 export type SshKey = {
   id: Id;
+  team_id: Id;
   name: string;
   key_type: string | null;
   fingerprint: string | null;
@@ -26,6 +32,7 @@ export type SshKey = {
 
 export type Host = {
   id: Id;
+  team_id: Id;
   name: string;
   category_id: Id | null;
   endpoints: Endpoint[];
@@ -38,15 +45,59 @@ export type Host = {
 
 export type EndpointInput = Omit<Endpoint, "id"> & { id?: Id };
 
-export type HostInput = Omit<Host, "id" | "password_saved" | "endpoints"> & {
+export type HostInput = Omit<Host, "id" | "team_id" | "password_saved" | "endpoints"> & {
   id?: Id;
+  /** Solo al crear; por defecto el team personal. */
+  team_id?: Id;
   endpoints: EndpointInput[];
 };
 
-export type Category = { id: Id; name: string; parent_id: Id | null };
-export type CategoryInput = { id?: Id; name: string; parent_id: Id | null };
+export type Category = { id: Id; team_id: Id; name: string; parent_id: Id | null };
+/** `team_id` solo al crear; por defecto el team personal. */
+export type CategoryInput = { id?: Id; team_id?: Id; name: string; parent_id: Id | null };
 
-export type Vault = { categories: Category[]; hosts: Host[]; keys: SshKey[] };
+export type Vault = { teams: Team[]; categories: Category[]; hosts: Host[]; keys: SshKey[] };
+
+export type AccountState = {
+  signed_in: boolean;
+  /** Con sesión, pero el servidor la rechazó: hay que volver a escribir la contraseña. */
+  needs_login: boolean;
+  email: string | null;
+  /** Puede crear invitaciones. */
+  is_server_admin: boolean;
+  device_name: string;
+  /** Huella de la clave pública del usuario (para verificar con compañeros). */
+  key_fingerprint: string | null;
+  /** URLs del backend, por orden de preferencia. */
+  servers: string[];
+};
+
+export type SyncState = "local" | "syncing" | "synced" | "offline" | "error";
+
+export type SyncStatus = {
+  state: SyncState;
+  /** Cambios locales sin subir. */
+  pending: number;
+  /** Versiones locales que perdieron un conflicto. */
+  conflicts: number;
+  /** Segundos Unix. */
+  last_sync: number | null;
+  message: string | null;
+  /** URL en uso. */
+  server: string | null;
+};
+
+export type Member = {
+  user_id: Id;
+  email: string;
+  role: Role;
+  key_fingerprint: string;
+  added_at: string;
+};
+
+export type ServerInfo = { version: string };
+export type RegisterResult = { recovery_key: string };
+export type Invite = { token: string; expires_at: string };
 
 export type AppInfo = { version: string; core_version: string };
 

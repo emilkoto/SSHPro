@@ -1436,3 +1436,382 @@ textarea {
 .closed-bar {
   flex-wrap: wrap;
 }
+
+/* ── Teams, cuenta y sincronización ──────────────────── */
+
+.team-switcher {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 40px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--raised);
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+}
+
+.team-switcher:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.team-switcher__icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.team-switcher__text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.team-switcher__name {
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.team-switcher__role {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.team-switcher--compact {
+  height: 30px;
+  background: transparent;
+}
+
+.team-switcher--compact .team-switcher__icon {
+  width: 20px;
+  height: 20px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.team-switcher--compact .team-switcher__name {
+  font-weight: 500;
+}
+
+.team-switcher--compact .team-switcher__role {
+  display: none;
+}
+
+.sidebar__readonly {
+  padding: 5px 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sidebar__account .sidebar__email {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  max-width: 60%;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.sync__label {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* .sidebar__keys estira su primer <span>; el punto no debe heredarlo. */
+.sidebar__keys.sidebar__account .dot {
+  flex: none;
+}
+
+.dot--sync-synced {
+  background: var(--accent);
+}
+
+.dot--sync-syncing {
+  background: var(--accent);
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.dot--sync-offline {
+  background: var(--warn);
+}
+
+.dot--sync-error {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+
+.home__team {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.segmented button {
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.segmented button.is-active {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.account {
+  display: grid;
+  gap: 14px;
+}
+
+.account h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.account__section {
+  display: grid;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.account .account__facts {
+  margin-top: 0;
+}
+
+.account__facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.account__hint {
+  flex-basis: 100%;
+}
+
+.account__sync {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.account__sync .sync {
+  font-size: 13px;
+  max-width: none;
+}
+
+.account__inline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.account__logout {
+  margin-right: auto;
+}
+
+.form-error--footer + .account__logout {
+  margin-right: 0;
+}
+
+.account__blocked {
+  display: grid;
+  gap: 8px;
+}
+
+.account__blocked-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.invite {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.invite .copy-field {
+  justify-self: stretch;
+}
+
+.copy-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+}
+
+.copy-field__value {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  letter-spacing: 0.03em;
+  overflow-wrap: anywhere;
+  -webkit-user-select: all;
+  user-select: all;
+  cursor: text;
+}
+
+.copy-field__error {
+  flex-basis: 100%;
+}
+
+.servers {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.servers legend {
+  padding: 0 6px;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.servers legend .muted {
+  font-weight: 400;
+}
+
+.servers__list {
+  display: grid;
+  gap: 6px;
+}
+
+.servers__list:empty {
+  display: none;
+}
+
+.servers__item {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.servers__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.servers__url {
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.servers__main .form-error,
+.servers__ok {
+  flex-basis: 100%;
+  font-size: 12px;
+}
+
+.servers__ok {
+  color: var(--accent);
+}
+
+.servers__add {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.tag--warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.alert strong {
+  font-weight: 600;
+}
+
+.alert--warn strong {
+  color: var(--warn);
+}
+
+.teams__needs-account {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  border-color: var(--border-strong);
+  background: var(--bg-sunken);
+  color: var(--muted);
+}
+
+.members__side {
+  display: grid;
+  gap: 4px;
+  justify-items: end;
+  flex: none;
+}
+
+.members__date {
+  font-size: 11px;
+}
+
+.members__add {
+  grid-template-columns: minmax(0, 1fr) 150px auto;
+  gap: 8px;
+}
+
+.members__error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.members__error span {
+  flex: 1;
+}
+
+.account__relogin {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.account__relogin .btn {
+  align-self: flex-start;
+}

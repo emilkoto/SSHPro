@@ -1,5 +1,6 @@
-//! Secret storage. Phase 1 keeps passwords and key passphrases in the
-//! operating system keychain; nothing secret is written to `vault.json`.
+//! Secret storage in the operating system keychain: host passwords, key
+//! passphrases, the device key that opens the local vault and the backend
+//! refresh token. None of these are synchronised.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -17,6 +18,10 @@ pub enum Secret {
     Host(Uuid),
     /// Passphrase of a saved SSH key, shared by every host that uses it.
     KeyPassphrase(Uuid),
+    /// Random key that encrypts this device's copy of the user's private key.
+    DeviceKey,
+    /// Refresh token of the backend session.
+    RefreshToken,
 }
 
 impl Secret {
@@ -24,6 +29,8 @@ impl Secret {
         match self {
             Secret::Host(id) => format!("host:{id}"),
             Secret::KeyPassphrase(id) => format!("key:{id}:passphrase"),
+            Secret::DeviceKey => "device-key".to_string(),
+            Secret::RefreshToken => "refresh-token".to_string(),
         }
     }
 }

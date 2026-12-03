@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   backend,
   errorMessage,
+  type AccountState,
   type AppInfo,
   type Category,
   type Host,
   type Id,
+  type SyncStatus,
   type Vault,
 } from "./ipc";
 import { IconClose, IconGrid } from "./icons";
+import { AccountDialog } from "./components/AccountDialog";
 import { CategoryDialog } from "./components/CategoryDialog";
 import { HomeView } from "./components/HomeView";
 import { HostEditor } from "./components/HostEditor";
@@ -16,6 +19,7 @@ import { KeysDialog } from "./components/KeysDialog";
 import { ConfirmDialog } from "./components/Modal";
 import { Sidebar } from "./components/Sidebar";
 import { SplitView, type Pane } from "./components/SplitView";
+import { TeamCreateDialog, TeamManageDialog } from "./components/TeamsDialog";
 import type { TabState } from "./components/TerminalPane";
 import {
   computeLayout,
@@ -55,7 +59,22 @@ type Dialog =
   | { kind: "host"; host: Host | null; categoryId: Id | null }
   | { kind: "category"; category: Category | null; parentId: Id | null }
   | { kind: "keys" }
+  | { kind: "account" }
+  | { kind: "team"; mode: "create" | "manage" }
   | { kind: "confirm"; title: string; message: string; confirmLabel: string; run: () => Promise<void> };
+
+const TEAM_KEY = "sshpro.team";
+
+/** Contenido de un solo team (`teams` va completo). Sin team no se filtra. */
+function teamSlice(vault: Vault, teamId: Id | null): Vault {
+  if (teamId === null) return vault;
+  return {
+    teams: vault.teams,
+    categories: vault.categories.filter((c) => c.team_id === teamId),
+    hosts: vault.hosts.filter((h) => h.team_id === teamId),
+    keys: vault.keys.filter((k) => k.team_id === teamId),
+  };
+}
 
 const STATE_LABEL: Record<TabState, string> = {
   connecting: "Conectando",
@@ -72,6 +91,9 @@ export function App() {
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [activeKey, setActiveKey] = useState<string | null>(null); // null = vista "Hosts"
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [account, setAccount] = useState<AccountState | null>(null);
+  const [sync, setSync] = useState<SyncStatus | null>(null);
+  const [teamId, setTeamId] = useState<Id | null>(() => localStorage.getItem(TEAM_KEY));
   const nextTab = useRef(1);
   const nextPane = useRef(1);
   const tabsRef = useRef(tabs);
@@ -80,21 +102,61 @@ export function App() {
   activeKeyRef.current = activeKey;
   const dialogOpenRef = useRef(false);
   dialogOpenRef.current = dialog !== null;
+  const accountRef = useRef(account);
+  accountRef.current = account;
 
   const reload = useCallback(async () => {
     try {
       const v = await backend.vaultGet();
-      setVault({ ...v, keys: v.keys ?? [] });
+      setVault({ ...v, keys: v.keys ?? [], teams: v.teams ?? [] });
       setLoadError(null);
     } catch (e) {
       setLoadError(errorMessage(e));
     }
   }, []);
 
-  useEffect(() => {
-    void reload();
-    backend.appInfo().then(setInfo, () => setInfo(null));
+  /** Cuenta, estado de sincronización y bóveda: tras iniciar o cerrar sesión. */
+  const reloadSession = useCallback(async () => {
+    await Promise.all([
+      backend.accountGet().then(setAccount, () => {}),
+      backend.syncStatus().then(setSync, () => {}),
+      reload(),
+    ]);
   }, [reload]);
+
+  useEffect(() => {
+    void reloadSession();
+    backend.appInfo().then(setInfo, () => setInfo(null));
+  }, [reloadSession]);
+
+  // Eventos globales. `vault_changed` solo vuelve a pedir la bóveda: las pestañas
+  // y sus terminales no dependen de ella y siguen como están.
+  useEffect(() => {
+    const onSync = (status: SyncStatus) => {
+      setSync(status);
+      // La sesión puede empezar o acabar sin pasar por el diálogo de cuenta.
+      const current = accountRef.current;
+      if (current && current.signed_in === (status.state === "local")) {
+        backend.accountGet().then(setAccount, () => {});
+      }
+    };
+    const subscriptions = [backend.onSyncStatus(onSync), backend.onVaultChanged(() => void reload())];
+    return () => {
+      for (const s of subscriptions) s.then((unlisten) => unlisten(), () => {});
+    };
+  }, [reload]);
+
+  const selectTeam = useCallback((id: Id) => {
+    setTeamId(id);
+    localStorage.setItem(TEAM_KEY, id);
+  }, []);
+
+  // El team seleccionado puede desaparecer (cierre de sesión, sincronización): se vuelve al personal.
+  const team = useMemo(
+    () => vault?.teams.find((t) => t.id === teamId) ?? vault?.teams[0] ?? null,
+    [vault, teamId],
+  );
+  const view = useMemo(() => (vault ? teamSlice(vault, team?.id ?? null) : null), [vault, team]);
 
   useEffect(() => {
     if (!notice) return;
@@ -284,7 +346,7 @@ export function App() {
     }
   };
 
-  if (!vault) {
+  if (!vault || !view) {
     return (
       <main className="splash">
         <h1>SSHPro</h1>
@@ -302,20 +364,34 @@ export function App() {
     );
   }
 
+  const readonly = team?.role === "readonly";
   const hostActions = {
     onOpenHost: openHost,
-    onEditHost: (host: Host) => setDialog({ kind: "host", host, categoryId: host.category_id }),
-    onDeleteHost: askDeleteHost,
+    onEditHost: readonly
+      ? undefined
+      : (host: Host) => setDialog({ kind: "host", host, categoryId: host.category_id }),
+    onDeleteHost: readonly ? undefined : askDeleteHost,
     onOpenHostInSplit: activeKey !== null ? openHostInSplit : undefined,
   };
   const newHost = (categoryId: Id | null) => setDialog({ kind: "host", host: null, categoryId });
+  // El nombre del team solo aporta algo cuando hay más de uno.
+  const teamName = team && vault.teams.length > 1 ? team.name : null;
+  const signedIn = account?.signed_in ?? false;
 
   const footer = info ? `SSHPro ${info.version} · núcleo ${info.core_version}` : "SSHPro";
 
   return (
     <div className="app">
       <Sidebar
-        vault={vault}
+        vault={view}
+        team={team}
+        readonly={readonly}
+        onSelectTeam={selectTeam}
+        onNewTeam={() => setDialog({ kind: "team", mode: "create" })}
+        onManageTeam={() => setDialog({ kind: "team", mode: "manage" })}
+        account={account}
+        sync={sync}
+        onOpenAccount={() => setDialog({ kind: "account" })}
         footer={footer}
         {...hostActions}
         onNewHost={newHost}
@@ -324,7 +400,7 @@ export function App() {
           setDialog({ kind: "category", category, parentId: category.parent_id })
         }
         onDeleteCategory={askDeleteCategory}
-        keyCount={vault.keys.length}
+        keyCount={view.keys.length}
         onOpenKeys={() => setDialog({ kind: "keys" })}
       />
 
@@ -381,10 +457,11 @@ export function App() {
 
         <div className="main__body">
           <HomeView
-            vault={vault}
+            vault={view}
             hidden={activeKey !== null}
+            teamName={teamName}
             {...hostActions}
-            onNewHost={newHost}
+            onNewHost={readonly ? undefined : newHost}
           />
           {tabs.map((tab) => (
             <SplitView
@@ -413,8 +490,10 @@ export function App() {
         <HostEditor
           host={dialog.host}
           defaultCategoryId={dialog.categoryId}
-          categories={vault.categories}
-          keys={vault.keys}
+          teamId={team?.id ?? null}
+          teamName={teamName}
+          categories={view.categories}
+          keys={view.keys}
           onKeysChanged={reload}
           onHostUpdated={upsertHost}
           onSaved={(host) => {
@@ -428,7 +507,8 @@ export function App() {
         <CategoryDialog
           category={dialog.category}
           defaultParentId={dialog.parentId}
-          categories={vault.categories}
+          teamId={team?.id ?? null}
+          categories={view.categories}
           onSaved={() => {
             setDialog(null);
             void reload();
@@ -438,9 +518,43 @@ export function App() {
       )}
       {dialog?.kind === "keys" && (
         <KeysDialog
-          keys={vault.keys}
-          hosts={vault.hosts}
+          keys={view.keys}
+          hosts={view.hosts}
+          teamId={team?.id ?? null}
+          teamName={teamName}
+          readonly={readonly}
           onChanged={reload}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === "account" && account && sync && (
+        <AccountDialog
+          account={account}
+          sync={sync}
+          onAccount={setAccount}
+          onSessionChanged={reloadSession}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === "team" && dialog.mode === "create" && (
+        <TeamCreateDialog
+          signedIn={signedIn}
+          onOpenAccount={() => setDialog({ kind: "account" })}
+          onCreated={(created) => {
+            selectTeam(created.id);
+            setDialog(null);
+            void reload();
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === "team" && dialog.mode === "manage" && team && (
+        <TeamManageDialog
+          team={team}
+          signedIn={signedIn}
+          ownEmail={account?.email ?? null}
+          onOpenAccount={() => setDialog({ kind: "account" })}
+          onRenamed={() => void reload()}
           onClose={() => setDialog(null)}
         />
       )}

@@ -118,8 +118,8 @@ struct Fixture {
 impl Fixture {
     fn new(sshd: &Sshd) -> Self {
         let data = tempfile::tempdir().unwrap();
-        let store = Arc::new(Store::open(data.path()).unwrap());
         let secrets = Arc::new(MemoryStore::default());
+        let store = Arc::new(Store::open(data.path(), secrets.clone()).unwrap());
         let manager = SessionManager::new(store.clone(), secrets.clone());
         let unreachable = {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -129,6 +129,7 @@ impl Fixture {
             .save_host(HostInput {
                 id: None,
                 name: "local".into(),
+                team_id: None,
                 category_id: None,
                 endpoints: vec![
                     EndpointInput {
@@ -455,18 +456,18 @@ async fn authenticates_with_a_key_saved_in_the_app() {
 
     // Import the private key into the app.
     let content = std::fs::read_to_string(sshd.client_key()).unwrap();
-    let key = fx.store.import_key("equipo", &content).unwrap();
+    let key = fx.store.import_key(None, "equipo", &content).unwrap();
     assert!(key.encrypted);
     assert_eq!(key.key_type.as_deref(), Some("ssh-ed25519"));
     assert!(key.fingerprint.as_deref().unwrap().starts_with("SHA256:"));
     assert_eq!(
-        fx.store.import_key("otra vez", &content).unwrap().id,
+        fx.store.import_key(None, "otra vez", &content).unwrap().id,
         key.id,
         "importing the same key twice must not duplicate it"
     );
     let public = std::fs::read_to_string(sshd.client_key().with_extension("pub")).unwrap();
     assert!(matches!(
-        fx.store.import_key("pública", &public),
+        fx.store.import_key(None, "pública", &public),
         Err(sshpro_core::CoreError::Invalid(_))
     ));
     assert_eq!(fx.store.vault().keys.len(), 1);
@@ -478,6 +479,7 @@ async fn authenticates_with_a_key_saved_in_the_app() {
         .save_host(HostInput {
             id: Some(fx.host.id),
             name: fx.host.name.clone(),
+            team_id: None,
             category_id: None,
             endpoints: fx
                 .host

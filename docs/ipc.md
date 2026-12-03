@@ -1,10 +1,10 @@
-# Contrato IPC interfaz ↔ núcleo — fase 1
+# Contrato IPC interfaz ↔ núcleo
 
 Comandos Tauri (`invoke`) que la interfaz React usa para hablar con el núcleo Rust. Todos los nombres de campo **y de argumento** van en `snake_case` (los comandos Rust llevan `rename_all = "snake_case"`; el valor por defecto de Tauri sería camelCase). Los errores llegan como rechazo de la promesa con un `string` legible.
 
 Regla fija: **ningún comando devuelve secretos guardados** (contraseñas, passphrases, claves privadas). La interfaz solo los envía cuando el usuario los teclea.
 
-En la fase 1 los datos son locales (sin backend ni bóveda cifrada): hosts y categorías en un archivo JSON en la carpeta de datos de la app; contraseñas en el llavero del sistema.
+Los datos viven en una bóveda local cifrada (SQLite) y, con sesión iniciada, se sincronizan con el backend (ver la sección «Cuenta, teams y sincronización»). Las contraseñas y passphrases recordadas se quedan en el llavero del sistema de cada equipo: no se sincronizan.
 
 ## Tipos
 
@@ -83,7 +83,7 @@ Validación en el núcleo: nombre y usuario no vacíos; al menos un endpoint, co
 
 `key_import` lee el archivo elegido **dentro del núcleo**: la interfaz nunca ve el contenido de la clave. El nombre inicial es el nombre del archivo. Importar dos veces la misma clave (misma huella) devuelve la ya existente.
 
-En la fase 1 la clave se copia a la carpeta de datos de la app en este equipo, con permisos solo para el usuario (igual que en `~/.ssh`). A partir de la fase 4 irá cifrada en la bóveda del team y se sincronizará con el resto de equipos y miembros.
+La clave se guarda cifrada en la bóveda del team elegido y se sincroniza con tus otros equipos y con los miembros de ese team.
 
 ## Sesiones de terminal
 
@@ -125,3 +125,78 @@ Reglas:
 - `host_key_prompt` con `previous_fingerprint` no nulo debe mostrarse como aviso grave (posible suplantación), sin aceptar por defecto.
 - `remember: true` guarda el secreto en el llavero del sistema: para el host, o para la clave si la autenticación es `key`.
 - `data` de `session_write` es el texto que entrega `onData` de xterm.js, tal cual.
+
+## Cuenta, teams y sincronización
+
+La app funciona **sin cuenta** (modo local): todo se guarda en el team personal de este equipo. Al registrarse, ese team personal se sube tal cual. Al iniciar sesión en una cuenta existente, lo que hubiera en local se mueve al team personal de la cuenta.
+
+### Cambios en los tipos existentes
+
+```ts
+type Role = "admin" | "member" | "readonly";
+type Team = { id: Id; name: string; personal: boolean; role: Role };
+
+// Host, Category y SshKey ganan:   team_id: Id
+// HostInput y CategoryInput ganan: team_id?: Id   (solo al crear; por defecto el team personal)
+// Vault gana:                      teams: Team[]  (el personal siempre primero)
+```
+
+- Un elemento no cambia de team al editarlo: si `team_id` llega con otro valor en una edición, error.
+- La categoría y la clave de un host deben ser del **mismo team** que el host (error si no).
+- En un team con rol `readonly` toda escritura falla con un mensaje legible.
+- `key_import` pasa a recibir `{ team_id: Id | null }` (`null` = personal).
+
+### Tipos nuevos
+
+```ts
+type AccountState = {
+  signed_in: boolean;
+  needs_login: boolean;            // con sesión, pero el servidor la rechazó: pedir la contraseña otra vez (account_login con el mismo correo)
+  email: string | null;
+  is_server_admin: boolean;        // puede crear invitaciones
+  device_name: string;
+  key_fingerprint: string | null;  // huella de la clave pública del usuario (para verificar con compañeros)
+  servers: string[];               // URLs del backend, por orden de preferencia
+};
+
+type SyncStatus = {
+  state: "local" | "syncing" | "synced" | "offline" | "error";
+  // local = sin cuenta; offline = ningún servidor responde; error = ver message
+  pending: number;          // cambios locales sin subir
+  conflicts: number;        // versiones locales que perdieron un conflicto
+  last_sync: number | null; // segundos Unix
+  message: string | null;
+  server: string | null;    // URL en uso
+};
+
+type Member = { user_id: Id; email: string; role: Role; key_fingerprint: string; added_at: string };
+```
+
+### Comandos
+
+| Comando | Argumentos | Devuelve |
+|---|---|---|
+| `account_get` | — | `AccountState` |
+| `servers_set` | `{ servers: string[] }` | `AccountState` — URLs `http(s)://`; error si alguna no es válida |
+| `server_check` | `{ url: string }` | `{ version: string }` — prueba `GET /healthz` |
+| `account_register` | `{ email, password, invite_token }` | `{ recovery_key: string }` — hay que mostrarla **una sola vez** y pedir que se guarde |
+| `account_login` | `{ email, password }` | `AccountState` |
+| `account_logout` | `{ force: boolean }` | `void` — con cambios sin subir falla salvo `force`; borra los datos locales de la cuenta |
+| `sync_status` | — | `SyncStatus` |
+| `sync_now` | — | `void` — lanza un ciclo; el resultado llega por evento |
+| `team_create` | `{ name: string }` | `Team` — requiere sesión |
+| `team_rename` | `{ id: Id; name: string }` | `Team` — no aplica al personal |
+| `team_members` | `{ team_id: Id }` | `Member[]` — requiere conexión |
+| `team_add_member` | `{ team_id: Id; email: string; role: Role }` | `Member` — el usuario debe existir en el servidor |
+| `invite_create` | `{ email: string }` | `{ token: string; expires_at: string }` — solo administrador del servidor |
+
+`account_register`, `account_login`, los de team y `invite_create` necesitan red y pueden tardar 1-2 s (derivación de clave): mostrar progreso.
+
+### Eventos globales (Tauri `listen`)
+
+| Evento | Carga | Cuándo |
+|---|---|---|
+| `sync_status` | `SyncStatus` | Cada cambio de estado de la sincronización |
+| `vault_changed` | — | La sincronización cambió datos: volver a pedir `vault_get` |
+
+La contraseña mínima es de 10 caracteres (lo valida el núcleo). Las contraseñas de hosts y passphrases recordadas **no** se sincronizan.

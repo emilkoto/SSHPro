@@ -15,6 +15,8 @@ base64 = "0.23.1"
 # Native credential stores only; without these features keyring silently
 # falls back to an in-memory mock.
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "json"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 # `ring` instead of the default aws-lc-rs backend: no cmake/NASM needed,
 # which keeps Windows and mobile builds simple.
 russh = { version = "0.65.4", default-features = false, features = ["ring", "rsa", "flate2"] }
@@ -24,6 +26,7 @@ sshpro-crypto = { path = "../crypto" }
 thiserror = "2.0.21"
 tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util", "fs"] }
 uuid = { version = "1.20.0", features = ["v7", "serde"] }
+zeroize = "1.9.2"
 
 [dev-dependencies]
 tempfile = "3"

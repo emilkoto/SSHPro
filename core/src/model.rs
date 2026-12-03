@@ -43,6 +43,8 @@ pub enum AuthMethod {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SshKey {
     pub id: Uuid,
+    #[serde(default)]
+    pub team_id: Uuid,
     pub name: String,
     /// `None` when it cannot be known without the passphrase.
     pub key_type: Option<String>,
@@ -55,6 +57,8 @@ pub struct SshKey {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Host {
     pub id: Uuid,
+    #[serde(default)]
+    pub team_id: Uuid,
     pub name: String,
     pub category_id: Option<Uuid>,
     /// Array order is the connection priority.
@@ -74,6 +78,9 @@ pub struct Host {
 pub struct HostInput {
     #[serde(default)]
     pub id: Option<Uuid>,
+    /// Only when creating; defaults to the personal team.
+    #[serde(default)]
+    pub team_id: Option<Uuid>,
     pub name: String,
     #[serde(default)]
     pub category_id: Option<Uuid>,
@@ -89,6 +96,8 @@ pub struct HostInput {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Category {
     pub id: Uuid,
+    #[serde(default)]
+    pub team_id: Uuid,
     pub name: String,
     pub parent_id: Option<Uuid>,
 }
@@ -97,6 +106,8 @@ pub struct Category {
 pub struct CategoryInput {
     #[serde(default)]
     pub id: Option<Uuid>,
+    #[serde(default)]
+    pub team_id: Option<Uuid>,
     pub name: String,
     #[serde(default)]
     pub parent_id: Option<Uuid>,
@@ -104,9 +115,90 @@ pub struct CategoryInput {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Vault {
+    /// The personal team is always first.
+    pub teams: Vec<Team>,
     pub categories: Vec<Category>,
     pub hosts: Vec<Host>,
     pub keys: Vec<SshKey>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Admin,
+    Member,
+    Readonly,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Admin => "admin",
+            Role::Member => "member",
+            Role::Readonly => "readonly",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "admin" => Some(Role::Admin),
+            "member" => Some(Role::Member),
+            "readonly" => Some(Role::Readonly),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Team {
+    pub id: Uuid,
+    pub name: String,
+    pub personal: bool,
+    pub role: Role,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AccountState {
+    pub signed_in: bool,
+    /// Signed in, but the server rejected the session: the user must enter
+    /// the password again (the data stays on the device meanwhile).
+    pub needs_login: bool,
+    pub email: Option<String>,
+    pub is_server_admin: bool,
+    pub device_name: String,
+    /// Fingerprint of the user's public key, to compare with teammates.
+    pub key_fingerprint: Option<String>,
+    pub servers: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncState {
+    Local,
+    Syncing,
+    Synced,
+    Offline,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SyncStatus {
+    pub state: SyncState,
+    pub pending: u64,
+    pub conflicts: u64,
+    /// Unix seconds.
+    pub last_sync: Option<u64>,
+    pub message: Option<String>,
+    pub server: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Member {
+    pub user_id: Uuid,
+    pub email: String,
+    pub role: Role,
+    pub key_fingerprint: String,
+    pub added_at: String,
 }
 
 /// A server host key the user has accepted.

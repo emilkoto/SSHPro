@@ -1,7 +1,7 @@
 # SSHPro — Análisis y plan de trabajo
 
 Cliente SSH/SFTP self-hosted para la empresa (sustituto de Termius).
-Estado (2026-12-03): **fases 0, 1 y 3 hechas en macOS** — terminal SSH con claves guardadas y split de paneles; backend Go completo y probado; crate de criptografía listo. Falta la fase 2 (SFTP + editor) y la 4 (conectar la app con el backend: login, bóveda cifrada y sync). Texto anterior: fase 0 cerrada en macOS — especificaciones, contrato de API, backend Go, crates Rust y app Tauri compilan y pasan sus pruebas. Pendiente: verificar la compilación en Windows (CI, cuando el repositorio esté en GitHub). Siguiente: fase 1.
+Estado (2026-12-03): **fases 0, 1, 3 y 4 hechas en macOS** — terminal SSH con claves guardadas y split; backend Go; criptografía; y la app conectada al backend: cuenta (registro con invitación, login, sesión caducada), bóveda local cifrada en SQLite, sincronización con conflictos, teams (crear, renombrar, añadir miembros) e invitaciones. Probado de extremo a extremo contra el servidor real (`core/tests/backend.rs`). Falta: fase 2 (SFTP + editor); de la fase 5, quitar miembros/rotar clave desde la app, ver y resolver conflictos, cambio de contraseña, recuperación con la clave de recuperación y lista de dispositivos; CA propia para TLS; verificación en Windows.
 
 ## 1. Resumen del producto
 

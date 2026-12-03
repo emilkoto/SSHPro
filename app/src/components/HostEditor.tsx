@@ -17,6 +17,11 @@ import { Modal } from "./Modal";
 type Props = {
   host: Host | null; // null = nuevo
   defaultCategoryId: Id | null;
+  /** Team de un host nuevo (null = personal). Al editar manda el del host. */
+  teamId: Id | null;
+  /** Nombre del team; null si solo hay uno. */
+  teamName: string | null;
+  /** Solo las categorías y claves del team del host. */
   categories: Category[];
   keys: SshKey[];
   /** Se importó una clave: hay que volver a pedir la bóveda. */
@@ -30,6 +35,8 @@ type Props = {
 export function HostEditor({
   host,
   defaultCategoryId,
+  teamId,
+  teamName,
   categories,
   keys,
   onKeysChanged,
@@ -58,7 +65,7 @@ export function HostEditor({
     setImporting(true);
     setServerError(null);
     try {
-      const key = await backend.keyImport();
+      const key = await backend.keyImport(host?.team_id ?? teamId);
       if (key) {
         setImported(key);
         setDraft((d) => ({ ...d, authType: "key", keyId: key.id }));
@@ -100,7 +107,8 @@ export function HostEditor({
     setSaving(true);
     setServerError(null);
     try {
-      onSaved(await backend.hostSave(draftToInput(draft)));
+      const input = draftToInput(draft);
+      onSaved(await backend.hostSave(host || !teamId ? input : { ...input, team_id: teamId }));
     } catch (err) {
       setServerError(errorMessage(err));
       setSaving(false);
@@ -124,7 +132,7 @@ export function HostEditor({
 
   return (
     <Modal
-      title={host ? `Editar ${host.name}` : "Nuevo host"}
+      title={(host ? `Editar ${host.name}` : "Nuevo host") + (teamName ? ` · ${teamName}` : "")}
       onClose={onClose}
       width={640}
       footer={

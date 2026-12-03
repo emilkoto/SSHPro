@@ -487,7 +487,7 @@ enum Remembered {
 #[derive(Clone)]
 enum KeySource {
     /// Text of a key stored in the app.
-    Saved(String),
+    Saved(zeroize::Zeroizing<String>),
     /// A key file on this computer.
     File(PathBuf),
 }
@@ -500,7 +500,9 @@ impl KeySource {
         passphrase: Option<String>,
     ) -> std::result::Result<PrivateKey, russh::keys::Error> {
         tokio::task::spawn_blocking(move || match self {
-            KeySource::Saved(text) => russh::keys::decode_secret_key(&text, passphrase.as_deref()),
+            KeySource::Saved(text) => {
+                russh::keys::decode_secret_key(text.as_str(), passphrase.as_deref())
+            }
             KeySource::File(path) => russh::keys::load_secret_key(path, passphrase.as_deref()),
         })
         .await

@@ -6,6 +6,12 @@ import { Modal } from "./Modal";
 type Props = {
   keys: SshKey[];
   hosts: Host[];
+  /** Team donde se importan las claves nuevas (null = personal). */
+  teamId: Id | null;
+  /** Nombre del team; null si solo hay uno. */
+  teamName: string | null;
+  /** Team de solo lectura: sin importar, renombrar ni eliminar. */
+  readonly: boolean;
   /** Algo cambió en el núcleo: volver a pedir la bóveda. */
   onChanged: () => Promise<void> | void;
   onClose: () => void;
@@ -13,7 +19,7 @@ type Props = {
 
 type RowMode = { id: Id; kind: "rename" | "delete" } | null;
 
-export function KeysDialog({ keys, hosts, onChanged, onClose }: Props) {
+export function KeysDialog({ keys, hosts, teamId, teamName, readonly, onChanged, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<RowMode>(null);
@@ -54,7 +60,7 @@ export function KeysDialog({ keys, hosts, onChanged, onClose }: Props) {
 
   return (
     <Modal
-      title="Claves SSH"
+      title={teamName ? `Claves SSH · ${teamName}` : "Claves SSH"}
       icon={<IconKey size={20} />}
       // Escape cancela primero la edición en curso.
       onClose={() => (mode ? setMode(null) : onClose())}
@@ -66,14 +72,16 @@ export function KeysDialog({ keys, hosts, onChanged, onClose }: Props) {
               {error}
             </span>
           )}
-          <button
-            className="btn btn--primary"
-            disabled={busy}
-            onClick={() => void run(() => backend.keyImport())}
-            data-autofocus
-          >
-            <IconPlus /> Importar clave…
-          </button>
+          {!readonly && (
+            <button
+              className="btn btn--primary"
+              disabled={busy}
+              onClick={() => void run(() => backend.keyImport(teamId))}
+              data-autofocus
+            >
+              <IconPlus /> Importar clave…
+            </button>
+          )}
           <button className="btn" onClick={onClose}>
             Cerrar
           </button>
@@ -81,10 +89,17 @@ export function KeysDialog({ keys, hosts, onChanged, onClose }: Props) {
       }
     >
       <p className="modal__text keys__intro">
-        Las claves privadas se guardan dentro de la app; su contenido nunca se muestra aquí.
+        Las claves privadas se guardan cifradas dentro de la app; su contenido nunca se muestra
+        aquí.{" "}
+        {teamName && `Estas son las del team ${teamName}: las pueden usar todos sus miembros.`}
+        {readonly && " Es un team de solo lectura: no puedes cambiarlas."}
       </p>
       {sorted.length === 0 ? (
-        <p className="keys__empty">Todavía no hay claves. Importa una para usarla en tus hosts.</p>
+        <p className="keys__empty">
+          {readonly
+            ? "Este team no tiene claves."
+            : "Todavía no hay claves. Importa una para usarla en tus hosts."}
+        </p>
       ) : (
         <ul className="keys">
           {sorted.map((key) => {
@@ -157,38 +172,42 @@ export function KeysDialog({ keys, hosts, onChanged, onClose }: Props) {
                       Olvidar passphrase
                     </button>
                   )}
-                  <button
-                    className="icon-btn"
-                    title="Renombrar"
-                    aria-label={`Renombrar ${key.name}`}
-                    onClick={() => {
-                      setName(key.name);
-                      setError(null);
-                      setMode({ id: key.id, kind: "rename" });
-                    }}
-                  >
-                    <IconEdit />
-                  </button>
-                  <button
-                    className="icon-btn icon-btn--danger"
-                    title={
-                      inUse
-                        ? `No se puede eliminar: la usan ${usersText}`
-                        : "Eliminar"
-                    }
-                    aria-label={
-                      inUse
-                        ? `Eliminar ${key.name} (no disponible: la usan ${usersText})`
-                        : `Eliminar ${key.name}`
-                    }
-                    disabled={inUse}
-                    onClick={() => {
-                      setError(null);
-                      setMode({ id: key.id, kind: "delete" });
-                    }}
-                  >
-                    <IconTrash />
-                  </button>
+                  {!readonly && (
+                    <>
+                      <button
+                        className="icon-btn"
+                        title="Renombrar"
+                        aria-label={`Renombrar ${key.name}`}
+                        onClick={() => {
+                          setName(key.name);
+                          setError(null);
+                          setMode({ id: key.id, kind: "rename" });
+                        }}
+                      >
+                        <IconEdit />
+                      </button>
+                      <button
+                        className="icon-btn icon-btn--danger"
+                        title={
+                          inUse
+                            ? `No se puede eliminar: la usan ${usersText}`
+                            : "Eliminar"
+                        }
+                        aria-label={
+                          inUse
+                            ? `Eliminar ${key.name} (no disponible: la usan ${usersText})`
+                            : `Eliminar ${key.name}`
+                        }
+                        disabled={inUse}
+                        onClick={() => {
+                          setError(null);
+                          setMode({ id: key.id, kind: "delete" });
+                        }}
+                      >
+                        <IconTrash />
+                      </button>
+                    </>
+                  )}
                 </div>
               </li>
             );

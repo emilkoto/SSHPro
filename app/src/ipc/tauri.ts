@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Backend } from "./backend";
-import type { SessionEvent } from "./types";
+import { listen } from "@tauri-apps/api/event";
+import type { SessionEvent, SyncStatus } from "./types";
 
 // Las claves de argumentos se envían exactamente como en docs/ipc.md (snake_case).
 export const tauriBackend: Backend = {
@@ -14,7 +15,7 @@ export const tauriBackend: Backend = {
   categorySave: (category) => invoke("category_save", { category }),
   categoryDelete: (id) => invoke("category_delete", { id }),
 
-  keyImport: () => invoke("key_import"),
+  keyImport: (team_id) => invoke("key_import", { team_id }),
   keyRename: (id, name) => invoke("key_rename", { id, name }),
   keyForgetPassphrase: (id) => invoke("key_forget_passphrase", { id }),
   keyDelete: (id) => invoke("key_delete", { id }),
@@ -31,4 +32,24 @@ export const tauriBackend: Backend = {
     invoke("session_answer_host_key", { session_id, accept }),
   sessionAnswerSecret: (session_id, secret, remember) =>
     invoke("session_answer_secret", { session_id, secret, remember }),
+
+  accountGet: () => invoke("account_get"),
+  serversSet: (servers) => invoke("servers_set", { servers }),
+  serverCheck: (url) => invoke("server_check", { url }),
+  accountRegister: (email, password, invite_token) =>
+    invoke("account_register", { email, password, invite_token }),
+  accountLogin: (email, password) => invoke("account_login", { email, password }),
+  accountLogout: (force) => invoke("account_logout", { force }),
+
+  syncStatus: () => invoke("sync_status"),
+  syncNow: () => invoke("sync_now"),
+
+  teamCreate: (name) => invoke("team_create", { name }),
+  teamRename: (id, name) => invoke("team_rename", { id, name }),
+  teamMembers: (team_id) => invoke("team_members", { team_id }),
+  teamAddMember: (team_id, email, role) => invoke("team_add_member", { team_id, email, role }),
+  inviteCreate: (email) => invoke("invite_create", { email }),
+
+  onSyncStatus: (cb) => listen<SyncStatus>("sync_status", (e) => cb(e.payload)),
+  onVaultChanged: (cb) => listen("vault_changed", () => cb()),
 };

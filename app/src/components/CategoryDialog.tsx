@@ -6,12 +6,22 @@ import { Modal } from "./Modal";
 type Props = {
   category: Category | null; // null = nueva
   defaultParentId: Id | null;
+  /** Team de una categoría nueva (null = personal). */
+  teamId: Id | null;
+  /** Solo las categorías del mismo team. */
   categories: Category[];
   onSaved: (category: Category) => void;
   onClose: () => void;
 };
 
-export function CategoryDialog({ category, defaultParentId, categories, onSaved, onClose }: Props) {
+export function CategoryDialog({
+  category,
+  defaultParentId,
+  teamId,
+  categories,
+  onSaved,
+  onClose,
+}: Props) {
   const [name, setName] = useState(category?.name ?? "");
   const [parentId, setParentId] = useState<Id | null>(category?.parent_id ?? defaultParentId);
   const [error, setError] = useState<string | null>(null);
@@ -31,7 +41,7 @@ export function CategoryDialog({ category, defaultParentId, categories, onSaved,
     try {
       onSaved(
         await backend.categorySave({
-          ...(category ? { id: category.id } : {}),
+          ...(category ? { id: category.id } : teamId ? { team_id: teamId } : {}),
           name: name.trim(),
           parent_id: parentId,
         }),

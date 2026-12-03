@@ -6,20 +6,26 @@
 use std::sync::Arc;
 
 use serde::Serialize;
-use sshpro_core::model::{Category, CategoryInput, Host, HostInput, SshKey, Vault};
+use sshpro_core::model::{
+    AccountState, Category, CategoryInput, Host, HostInput, Member, Role, SshKey, SyncStatus, Team,
+    Vault,
+};
+use sshpro_core::remote::Invite;
 use sshpro_core::secrets::{KeychainStore, Secret, SecretStore};
 use sshpro_core::session::{OpenRequest, SessionEvent, SessionManager};
 use sshpro_core::store::Store;
+use sshpro_core::sync::{SyncEngine, SyncEvent};
 use sshpro_core::CoreError;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State};
-use tauri_plugin_dialog::DialogExt;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use uuid::Uuid;
 
 struct AppState {
     store: Arc<Store>,
     secrets: Arc<dyn SecretStore>,
     sessions: SessionManager,
+    sync: Arc<SyncEngine>,
 }
 
 /// Errors cross the IPC boundary as their user-facing message.
@@ -70,7 +76,11 @@ fn host_forget_password(state: State<'_, AppState>, id: Uuid) -> CommandResult<H
 /// Lets the user pick a private key file and stores a copy inside the app.
 /// The file is read here, in the core side: its contents never reach the UI.
 #[tauri::command(rename_all = "snake_case")]
-async fn key_import(app: AppHandle, state: State<'_, AppState>) -> CommandResult<Option<SshKey>> {
+async fn key_import(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    team_id: Option<Uuid>,
+) -> CommandResult<Option<SshKey>> {
     let mut dialog = app.dialog().file().set_title("Elige la clave privada SSH");
     if let Ok(home) = app.path().home_dir() {
         let ssh_dir = home.join(".ssh");
@@ -101,7 +111,7 @@ async fn key_import(app: AppHandle, state: State<'_, AppState>) -> CommandResult
 
     state
         .store
-        .import_key(&name, &content)
+        .import_key(team_id, &name, &content)
         .map(Some)
         .map_err(message)
 }
@@ -199,19 +209,181 @@ fn session_answer_secret(
         .map_err(message)
 }
 
+// ----- account, teams and sync (docs/ipc.md) -----
+
+#[derive(Serialize)]
+struct ServerInfo {
+    version: String,
+}
+
+#[derive(Serialize)]
+struct Registered {
+    recovery_key: String,
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn account_get(state: State<'_, AppState>) -> AccountState {
+    state.sync.account_state()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn servers_set(
+    state: State<'_, AppState>,
+    servers: Vec<String>,
+) -> CommandResult<AccountState> {
+    state.sync.set_servers(&servers).await.map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn server_check(state: State<'_, AppState>, url: String) -> CommandResult<ServerInfo> {
+    let version = state.sync.check_server(&url).await.map_err(message)?;
+    Ok(ServerInfo { version })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn account_register(
+    state: State<'_, AppState>,
+    email: String,
+    password: String,
+    invite_token: String,
+) -> CommandResult<Registered> {
+    let recovery = state
+        .sync
+        .register(&email, &password, &invite_token)
+        .await
+        .map_err(message)?;
+    // The one time the recovery key leaves the core: the user must write it down.
+    Ok(Registered {
+        recovery_key: recovery.to_string(),
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn account_login(
+    state: State<'_, AppState>,
+    email: String,
+    password: String,
+) -> CommandResult<AccountState> {
+    state.sync.login(&email, &password).await.map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn account_logout(state: State<'_, AppState>, force: bool) -> CommandResult<()> {
+    state.sync.logout(force).await.map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn sync_status(state: State<'_, AppState>) -> SyncStatus {
+    state.sync.status()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn sync_now(state: State<'_, AppState>) {
+    state.sync.sync_now();
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn team_create(state: State<'_, AppState>, name: String) -> CommandResult<Team> {
+    state.sync.create_team(&name).await.map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn team_rename(state: State<'_, AppState>, id: Uuid, name: String) -> CommandResult<Team> {
+    state.store.rename_team(id, &name).map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn team_members(state: State<'_, AppState>, team_id: Uuid) -> CommandResult<Vec<Member>> {
+    state.sync.members(team_id).await.map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn team_add_member(
+    state: State<'_, AppState>,
+    team_id: Uuid,
+    email: String,
+    role: Role,
+) -> CommandResult<Member> {
+    state
+        .sync
+        .add_member(team_id, &email, role)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn invite_create(state: State<'_, AppState>, email: String) -> CommandResult<Invite> {
+    state.sync.create_invite(&email).await.map_err(message)
+}
+
+/// Name shown in the account's device list.
+fn device_name() -> String {
+    let from_env = std::env::var("COMPUTERNAME")
+        .ok()
+        .filter(|n| !n.trim().is_empty());
+    let from_command = || {
+        let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
+            ("scutil", &["--get", "ComputerName"])
+        } else {
+            ("hostname", &[])
+        };
+        std::process::Command::new(program)
+            .args(args)
+            .output()
+            .ok()
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+    };
+    let name = from_env
+        .or_else(from_command)
+        .unwrap_or_else(|| "Equipo".to_string());
+    name.chars().take(100).collect()
+}
+
+fn setup(app: &tauri::App) -> Result<(), CoreError> {
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| CoreError::Storage(e.to_string()))?;
+    let secrets: Arc<dyn SecretStore> = Arc::new(KeychainStore);
+    let store = Arc::new(Store::open(&data_dir, secrets.clone())?);
+    let sync = SyncEngine::new(store.clone(), secrets.clone(), device_name())?;
+
+    let handle = app.handle().clone();
+    sync.set_listener(Arc::new(move |event| {
+        // Fails only if no window is listening.
+        let _ = match event {
+            SyncEvent::Status(status) => handle.emit("sync_status", status),
+            SyncEvent::VaultChanged => handle.emit("vault_changed", ()),
+        };
+    }));
+    tauri::async_runtime::spawn(sync.clone().run());
+
+    app.manage(AppState {
+        sessions: SessionManager::new(store.clone(), secrets.clone()),
+        store,
+        secrets,
+        sync,
+    });
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let data_dir = app.path().app_data_dir()?;
-            let store = Arc::new(Store::open(&data_dir)?);
-            let secrets: Arc<dyn SecretStore> = Arc::new(KeychainStore);
-            app.manage(AppState {
-                sessions: SessionManager::new(store.clone(), secrets.clone()),
-                store,
-                secrets,
-            });
+            if let Err(e) = setup(app) {
+                // Without the vault nothing works: say why instead of
+                // closing silently.
+                app.dialog()
+                    .message(format!("SSHPro no puede arrancar.\n\n{e}"))
+                    .kind(MessageDialogKind::Error)
+                    .title("SSHPro")
+                    .blocking_show();
+                return Err(e.into());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -232,6 +404,19 @@ pub fn run() {
             session_close,
             session_answer_host_key,
             session_answer_secret,
+            account_get,
+            servers_set,
+            server_check,
+            account_register,
+            account_login,
+            account_logout,
+            sync_status,
+            sync_now,
+            team_create,
+            team_rename,
+            team_members,
+            team_add_member,
+            invite_create,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SSHPro");

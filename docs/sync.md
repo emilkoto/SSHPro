@@ -72,13 +72,15 @@ No se fusionan campos automáticamente: el servidor no puede leerlos y, con ~10 
 
 | Tabla | Contenido |
 |---|---|
-| `items` | Último estado conocido de cada elemento (blob cifrado, `rev`, `seq`) |
-| `outbox` | Cambios locales pendientes de subir, en orden |
+| `items` | Último estado de cada elemento (blob cifrado, `rev`), con marca `dirty` y `change_id` si tiene un cambio local sin subir |
 | `conflicts` | Versiones locales que perdieron un conflicto |
 | `teams` | Teams, rol, clave envuelta, cursor |
 | `meta` | Cuenta, dispositivo, ajustes de conexión |
+| `known_hosts`, `flags` | Huellas SSH aceptadas y marcas de «secreto en el llavero»: locales, no se sincronizan |
 
-Una edición local escribe en `items` y `outbox` en la misma transacción. La interfaz siempre lee de la base local: funciona igual con o sin red.
+**Modo local.** Sin cuenta, la app ya tiene identidad (par de claves) y team personal propios. Al registrarse se suben tal cual; al iniciar sesión en una cuenta existente, los elementos locales se recifran y pasan al team personal de la cuenta.
+
+Los cambios pendientes («outbox») son las filas de `items` con `dirty`: como cada elemento se sube entero, solo importa su último estado, y cada edición nueva recibe un `change_id` nuevo. La base es SQLite (`vault.db`); los blobs se guardan cifrados igual que viajan, y la copia local de la clave privada del usuario va sellada con una llave de dispositivo que vive en el llavero del sistema. La interfaz siempre lee de la base local: funciona igual con o sin red.
 
 ## 6. Ciclo de sincronización
 

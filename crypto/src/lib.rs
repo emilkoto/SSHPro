@@ -32,6 +32,12 @@ pub(crate) fn random_array<const N: usize>() -> Result<[u8; N]> {
     Ok(bytes)
 }
 
+/// A fresh random 256-bit key, for callers that need one outside the
+/// constructions of this crate (the device key of the local vault).
+pub fn random_key() -> Result<[u8; KEY_LEN]> {
+    random_array()
+}
+
 /// Domain-separation labels. Changing any of these breaks compatibility with
 /// existing data; introduce a `v2` label instead.
 pub mod context {

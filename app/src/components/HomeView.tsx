@@ -7,7 +7,10 @@ import { endpointText, hostMenuItems, type HostActions } from "./hostMenu";
 type Props = HostActions & {
   vault: Vault;
   hidden: boolean;
-  onNewHost: (categoryId: Id | null) => void;
+  /** Nombre del team mostrado; null si solo hay uno. */
+  teamName: string | null;
+  /** undefined en un team de solo lectura. */
+  onNewHost?: (categoryId: Id | null) => void;
 };
 
 export function HomeView(props: Props) {
@@ -31,16 +34,23 @@ export function HomeView(props: Props) {
     <section className="home" hidden={hidden}>
       <header className="home__header">
         <div>
-          <h1>Hosts</h1>
+          <h1>
+            Hosts
+            {props.teamName && <span className="home__team"> · {props.teamName}</span>}
+          </h1>
           <p className="muted">
             {hosts.length === 0
-              ? "Añade tu primer servidor para empezar."
+              ? onNewHost
+                ? "Añade tu primer servidor para empezar."
+                : "Este team es de solo lectura y todavía no tiene hosts."
               : "Doble clic en un host para abrir un terminal. Cada host puede tener varios endpoints; se prueba por orden de prioridad."}
           </p>
         </div>
-        <button className="btn btn--primary" onClick={() => onNewHost(null)}>
-          <IconPlus /> Nuevo host
-        </button>
+        {onNewHost && (
+          <button className="btn btn--primary" onClick={() => onNewHost(null)}>
+            <IconPlus /> Nuevo host
+          </button>
+        )}
       </header>
 
       {hosts.length === 0 ? (

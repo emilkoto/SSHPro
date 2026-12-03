@@ -1,6 +1,8 @@
 // Núcleo simulado en memoria para desarrollar la interfaz en un navegador.
 // Nunca guarda los secretos que recibe: solo anota que "hay uno guardado".
 import type { Backend } from "./backend";
+import { createMockAccount, newPersonalTeam } from "./mockAccount";
+import { clone, fakeFingerprint, sleep, uuid } from "./mockUtil";
 import type {
   Category,
   CategoryInput,
@@ -10,28 +12,14 @@ import type {
   SessionEvent,
   SessionRequest,
   SshKey,
+  Team,
 } from "./types";
-
-const uuid = (): Id => crypto.randomUUID();
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-const clone = <T,>(v: T): T => structuredClone(v);
 
 function toBase64(text: string): string {
   const bytes = new TextEncoder().encode(text);
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
   return btoa(bin);
-}
-
-function fakeFingerprint(seed: string): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  let h = 2166136261;
-  let out = "";
-  for (let i = 0; i < 43; i++) {
-    for (const ch of seed + i) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
-    out += alphabet[(h >>> 0) % 64];
-  }
-  return `SHA256:${out}`;
 }
 
 type Session = {
@@ -48,20 +36,23 @@ type Session = {
 };
 
 export function createMockBackend(): Backend {
+  const personal = newPersonalTeam();
+  const teams: Team[] = [personal];
   const catProd = uuid();
   const catDb = uuid();
   const catLab = uuid();
 
   const categories: Category[] = [
-    { id: catProd, name: "Producción", parent_id: null },
-    { id: catDb, name: "Bases de datos", parent_id: catProd },
-    { id: catLab, name: "Laboratorio", parent_id: null },
+    { id: catProd, team_id: personal.id, name: "Producción", parent_id: null },
+    { id: catDb, team_id: personal.id, name: "Bases de datos", parent_id: catProd },
+    { id: catLab, team_id: personal.id, name: "Laboratorio", parent_id: null },
   ];
 
   const keyDeploy = uuid();
   const keys: SshKey[] = [
     {
       id: keyDeploy,
+      team_id: personal.id,
       name: "deploy_ed25519",
       key_type: "ssh-ed25519",
       fingerprint: fakeFingerprint("deploy_ed25519"),
@@ -70,6 +61,7 @@ export function createMockBackend(): Backend {
     },
     {
       id: uuid(),
+      team_id: personal.id,
       name: "admin_rsa",
       key_type: null,
       fingerprint: null,
@@ -82,6 +74,7 @@ export function createMockBackend(): Backend {
   const hosts: Host[] = [
     {
       id: uuid(),
+      team_id: personal.id,
       name: "web-01",
       category_id: catProd,
       endpoints: [
@@ -97,6 +90,7 @@ export function createMockBackend(): Backend {
     },
     {
       id: uuid(),
+      team_id: personal.id,
       name: "pg-primario",
       category_id: catDb,
       endpoints: [{ id: uuid(), label: "VPN1", address: "10.8.0.40", port: 22 }],
@@ -108,6 +102,7 @@ export function createMockBackend(): Backend {
     },
     {
       id: uuid(),
+      team_id: personal.id,
       name: "backup-antiguo",
       category_id: catLab,
       endpoints: [{ id: uuid(), label: "LAN", address: "192.168.1.90", port: 22 }],
@@ -119,6 +114,7 @@ export function createMockBackend(): Backend {
     },
     {
       id: uuid(),
+      team_id: personal.id,
       name: "router-oficina",
       category_id: null,
       endpoints: [{ id: uuid(), label: "LAN", address: "inalcanzable.ejemplo", port: 22 }],
@@ -135,8 +131,9 @@ export function createMockBackend(): Backend {
   knownHosts.set("192.168.1.90:22", fakeFingerprint("clave-anterior"));
 
   const sessions = new Map<Id, Session>();
+  const sim = createMockAccount({ teams, categories, hosts, keys });
 
-  function validateHost(h: HostInput) {
+  function validateHost(h: HostInput, teamId: Id) {
     if (!h.name.trim()) throw "El nombre no puede estar vacío";
     if (!h.username.trim()) throw "El usuario no puede estar vacío";
     if (h.endpoints.length === 0) throw "Hace falta al menos un endpoint";
@@ -147,8 +144,26 @@ export function createMockBackend(): Backend {
     if (h.auth.type === "key_file" && !h.auth.path.trim()) throw "Falta la ruta de la clave";
     if (h.auth.type === "key") {
       const keyId = h.auth.key_id;
-      if (!keys.some((k) => k.id === keyId)) throw "La clave seleccionada no existe";
+      const key = keys.find((k) => k.id === keyId);
+      if (!key) throw "La clave seleccionada no existe";
+      if (key.team_id !== teamId) throw "La clave debe ser del mismo team que el host";
     }
+    if (h.category_id !== null) {
+      const category = categories.find((c) => c.id === h.category_id);
+      if (category && category.team_id !== teamId) {
+        throw "La categoría debe ser del mismo team que el host";
+      }
+    }
+  }
+
+  /** Team de una edición o de un alta; comprueba que se puede escribir en él. */
+  function writableTeam(existing: { team_id: Id } | null, requested: Id | undefined): Id {
+    if (existing && requested && requested !== existing.team_id) {
+      throw "Un elemento no puede cambiar de team";
+    }
+    const teamId = existing ? existing.team_id : sim.resolveTeam(requested);
+    sim.assertWritable(teamId);
+    return teamId;
   }
 
   function findHost(id: Id): Host {
@@ -308,15 +323,18 @@ export function createMockBackend(): Backend {
 
   return {
     isMock: true,
+    ...sim.commands,
 
     async appInfo() {
       return { version: "0.1.0", core_version: "simulado" };
     },
     async vaultGet() {
-      return clone({ categories, hosts, keys });
+      return clone({ teams, categories, hosts, keys });
     },
     async hostSave(input: HostInput) {
-      validateHost(input);
+      const existing = input.id ? findHost(input.id) : null;
+      const teamId = writableTeam(existing, input.team_id);
+      validateHost(input, teamId);
       const endpoints = input.endpoints.map((e) => ({ ...e, id: e.id ?? uuid() }));
       const base = {
         name: input.name,
@@ -327,19 +345,21 @@ export function createMockBackend(): Backend {
         notes: input.notes,
         endpoints,
       };
-      if (input.id) {
-        const existing = findHost(input.id);
+      sim.touch();
+      if (existing) {
         Object.assign(existing, base);
         return clone(existing);
       }
-      const created: Host = { id: uuid(), ...base, password_saved: false };
+      const created: Host = { id: uuid(), team_id: teamId, ...base, password_saved: false };
       hosts.push(created);
       return clone(created);
     },
     async hostDelete(id) {
       const i = hosts.findIndex((h) => h.id === id);
       if (i < 0) throw "Host no encontrado";
+      sim.assertWritable(hosts[i].team_id);
       hosts.splice(i, 1);
+      sim.touch();
     },
     async hostForgetPassword(id) {
       const h = findHost(id);
@@ -348,34 +368,48 @@ export function createMockBackend(): Backend {
     },
     async categorySave(input: CategoryInput) {
       if (!input.name.trim()) throw "El nombre no puede estar vacío";
-      if (input.id) {
-        const c = categories.find((x) => x.id === input.id);
-        if (!c) throw "Categoría no encontrada";
+      const c = input.id ? (categories.find((x) => x.id === input.id) ?? null) : null;
+      if (input.id && !c) throw "Categoría no encontrada";
+      const teamId = writableTeam(c, input.team_id);
+      const parent = categories.find((x) => x.id === input.parent_id);
+      if (parent && parent.team_id !== teamId) throw "La categoría superior es de otro team";
+      sim.touch();
+      if (c) {
         c.name = input.name;
         c.parent_id = input.parent_id;
         return clone(c);
       }
-      const created: Category = { id: uuid(), name: input.name, parent_id: input.parent_id };
+      const created: Category = {
+        id: uuid(),
+        team_id: teamId,
+        name: input.name,
+        parent_id: input.parent_id,
+      };
       categories.push(created);
       return clone(created);
     },
     async categoryDelete(id) {
       const i = categories.findIndex((c) => c.id === id);
       if (i < 0) throw "Categoría no encontrada";
+      sim.assertWritable(categories[i].team_id);
+      sim.touch();
       const parent = categories[i].parent_id;
       categories.splice(i, 1);
       for (const c of categories) if (c.parent_id === id) c.parent_id = parent;
       for (const h of hosts) if (h.category_id === id) h.category_id = parent;
     },
 
-    async keyImport() {
+    async keyImport(teamId) {
       // Simulación: no hay selector de archivos; se fabrica una clave tras una pausa.
+      const team = sim.resolveTeam(teamId);
+      sim.assertWritable(team);
       await sleep(500);
       const n = ++importCount;
       const encrypted = n % 2 === 0;
       const name = `id_ed25519_${n}`;
       const key: SshKey = {
         id: uuid(),
+        team_id: team,
         name,
         key_type: encrypted ? null : "ssh-ed25519",
         fingerprint: encrypted ? null : fakeFingerprint(name),
@@ -383,12 +417,15 @@ export function createMockBackend(): Backend {
         passphrase_saved: false,
       };
       keys.push(key);
+      sim.touch();
       return clone(key);
     },
     async keyRename(id, name) {
       if (!name.trim()) throw "El nombre no puede estar vacío";
       const k = findKey(id);
+      sim.assertWritable(k.team_id);
       k.name = name.trim();
+      sim.touch();
       return clone(k);
     },
     async keyForgetPassphrase(id) {
@@ -397,12 +434,13 @@ export function createMockBackend(): Backend {
       return clone(k);
     },
     async keyDelete(id) {
-      findKey(id);
+      sim.assertWritable(findKey(id).team_id);
       const users = hosts.filter((h) => h.auth.type === "key" && h.auth.key_id === id);
       if (users.length > 0) {
         throw `No se puede eliminar: la usan ${users.map((h) => h.name).join(", ")}`;
       }
       keys.splice(keys.findIndex((k) => k.id === id), 1);
+      sim.touch();
     },
 
     async sessionOpen(request, onEvent) {
