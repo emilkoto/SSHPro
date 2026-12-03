@@ -1,0 +1,148 @@
+# Servidor SSHPro
+
+Backend autoalojado de SSHPro: un servidor de sincronización de **conocimiento cero**. Los clientes cifran todo de extremo a extremo; el servidor solo guarda blobs opacos y los metadatos mínimos (correos, pertenencia a teams, roles, revisiones). Contrato HTTP en [`../api/openapi.yaml`](../api/openapi.yaml); diseño en [`../docs/crypto.md`](../docs/crypto.md) y [`../docs/sync.md`](../docs/sync.md).
+
+Es un único binario estático en Go con una base SQLite en un directorio de datos. No necesita nada más.
+
+## 1. Configuración
+
+Todo se configura con variables de entorno (plantilla en [`.env.example`](.env.example)):
+
+| Variable | Obligatoria | Descripción |
+|---|---|---|
+| `SSHPRO_PEPPER` o `SSHPRO_PEPPER_FILE` | sí (una de las dos) | Secreto en base64 de al menos 32 bytes aleatorios. El servidor no arranca sin él. |
+| `SSHPRO_BOOTSTRAP_TOKEN` | solo la primera vez | Permite registrar al **primer** usuario, que será administrador del servidor. Mínimo 16 caracteres. Deja de tener efecto en cuanto existe un usuario. |
+| `SSHPRO_LISTEN` | no (`127.0.0.1:8080`) | Dirección de escucha. |
+| `SSHPRO_DATA_DIR` | no (`./data`) | Directorio de la base de datos y las copias. |
+| `SSHPRO_TLS_CERT`, `SSHPRO_TLS_KEY` | no | Si se definen las dos, el servidor sirve HTTPS directamente (TLS 1.2 o superior). |
+| `SSHPRO_TRUST_PROXY` | no (`false`) | Con `true`, el límite de intentos usa la última entrada de `X-Forwarded-For`. Actívalo **solo** si el único camino de entrada es un proxy inverso tuyo. |
+
+### Generar el pepper y el token de arranque
+
+```sh
+openssl rand -base64 48   # SSHPRO_PEPPER
+openssl rand -hex 24      # SSHPRO_BOOTSTRAP_TOKEN
+```
+
+**El pepper es crítico.** Con él se calcula el HMAC de las claves de autenticación y de recuperación antes de guardarlas:
+
+- No está en la base de datos ni en las copias: **guárdalo aparte** (gestor de contraseñas de la empresa).
+- Si se pierde o se cambia, **nadie puede iniciar sesión ni recuperar su cuenta**. Los datos cifrados siguen ahí, pero no hay forma de autenticarse.
+- No lo subas al repositorio ni lo pegues en tickets o chats.
+
+## 2. Arranque
+
+### Con Docker Compose (recomendado)
+
+```sh
+cd server
+cp .env.example .env      # rellena SSHPRO_PEPPER y SSHPRO_BOOTSTRAP_TOKEN
+chmod 600 .env
+docker compose up -d --build
+curl http://127.0.0.1:8080/healthz      # {"status":"ok","version":"..."}
+```
+
+El contenedor corre sin privilegios (usuario 65532), con el sistema de ficheros en solo lectura y los datos en el volumen `sshpro-data`. Publica el puerto únicamente en `127.0.0.1`.
+
+### Binario
+
+```sh
+cd server
+go build -o bin/sshpro-server ./cmd/sshpro-server
+set -a; . ./.env; set +a
+./bin/sshpro-server
+```
+
+### HTTPS
+
+Los clientes exigen HTTPS. Dos opciones:
+
+1. **Proxy inverso o VPN delante** (Caddy, nginx, Traefik…): el servidor escucha en HTTP plano en loopback. Si el proxy es el único acceso, pon `SSHPRO_TRUST_PROXY=true` y asegúrate de que el proxy añade `X-Forwarded-For`.
+2. **TLS directo**: define `SSHPRO_TLS_CERT` y `SSHPRO_TLS_KEY` (por ejemplo con un certificado de vuestra CA interna, que luego se carga en los ajustes de la app).
+
+Nunca expongas el puerto HTTP plano fuera de la máquina.
+
+## 3. Primer usuario e invitaciones
+
+El registro lo hace siempre **la app**, porque es ella la que genera y cifra las claves; no se puede crear una cuenta útil con `curl`.
+
+1. Arranca el servidor con `SSHPRO_BOOTSTRAP_TOKEN` definido.
+2. En la app: *Crear cuenta*, URL del servidor, y en el campo de invitación pega el token de arranque. Ese usuario queda como **administrador del servidor**.
+3. Guarda la **clave de recuperación** que muestra la app. Sin contraseña ni clave de recuperación, el team personal es irrecuperable (es intencionado).
+4. Quita `SSHPRO_BOOTSTRAP_TOKEN` del `.env` y reinicia. Ya no hace falta (y aunque se quedara, el servidor lo ignora mientras exista algún usuario).
+
+Para el resto de usuarios, el administrador del servidor crea una invitación por persona (desde la app, o con la API):
+
+```sh
+curl -X POST https://sshpro.example.internal/v1/admin/invites \
+  -H "Authorization: Bearer $ACCESS_TOKEN" -H "Content-Type: application/json" \
+  -d '{"email":"persona@empresa.com"}'
+```
+
+La respuesta incluye `token` **una sola vez**. La invitación vale para ese correo, un solo uso y 7 días. `GET /v1/admin/invites` lista las pendientes y `DELETE /v1/admin/invites/{invite_id}` las revoca. Crear otra invitación para el mismo correo sustituye a la anterior.
+
+## 4. Copias de seguridad y restauración
+
+El servidor hace una copia diaria con `VACUUM INTO` en `<datos>/backups/sshpro-AAAAMMDD-HHMMSS.db` (hora UTC) y conserva las **14** más recientes. Cada fichero es una base SQLite completa y coherente, tomada en caliente.
+
+- Las copias viven en el mismo disco: **cópialas fuera** (rsync, restic, snapshot del volumen…). Con Docker: `docker compose cp sshpro:/data/backups ./backups`.
+- Contienen lo mismo que la base: blobs cifrados, correos, claves públicas y hashes. No contienen el pepper. Trátalas como confidenciales igualmente.
+- Guarda el pepper junto al plan de recuperación, pero **no** en el mismo sitio que las copias.
+
+### Restaurar
+
+```sh
+docker compose stop sshpro                    # o detén el binario
+cd <directorio de datos>
+mv sshpro.db sshpro.db.roto
+rm -f sshpro.db-wal sshpro.db-shm             # importante: no mezclar el WAL antiguo
+cp backups/sshpro-AAAAMMDD-HHMMSS.db sshpro.db
+chmod 600 sshpro.db
+docker compose start sshpro
+```
+
+Usa el **mismo pepper** que tenía el servidor cuando se hizo la copia. Tras restaurar:
+
+- Los clientes cuyo cursor va por delante del servidor reciben `410` y hacen una resincronización completa por sí solos; los cambios que aún tengan pendientes se vuelven a subir.
+- Las sesiones posteriores a la copia dejan de valer: esos usuarios vuelven a iniciar sesión.
+- Lo escrito en el servidor después de la copia y que ningún cliente conserve se pierde.
+
+## 5. Mantenimiento automático
+
+Cada hora el servidor:
+
+- elimina las marcas de borrado con más de 90 días (los clientes con un cursor anterior reciben `410` y resincronizan);
+- elimina sesiones caducadas (60 días sin uso) e invitaciones vencidas;
+- comprueba si toca la copia diaria.
+
+Las migraciones del esquema van embebidas en el binario y se aplican solas al arrancar.
+
+## 6. Seguridad: qué hace el servidor
+
+- Nunca guarda ni registra claves de autenticación, tokens ni cuerpos de petición. Guarda `HMAC-SHA256(pepper, clave)` y `SHA-256(token)`.
+- Token de acceso de 15 minutos; token de refresco por dispositivo que rota en cada uso. Reutilizar uno ya rotado revoca ese dispositivo.
+- Límite de intentos por correo y por IP en `prelogin`, `login` y recuperación (`429` con `Retry-After`). Vive en memoria: se reinicia con el proceso.
+- `prelogin` y `login` no revelan si un correo existe.
+- Los logs (JSON por stdout) solo llevan método, ruta, estado, duración e IP.
+- Quien no pertenece a un team recibe `404`, igual que si no existiera.
+
+Lo que el servidor **no** puede hacer: leer hosts, claves SSH ni nombres de team. Tampoco restablecer contraseñas: para eso está la clave de recuperación de cada usuario.
+
+## 7. Desarrollo
+
+```sh
+gofmt -l .            # no debe imprimir nada
+go vet ./...
+go test -race ./...
+```
+
+Estructura:
+
+| Ruta | Contenido |
+|---|---|
+| `cmd/sshpro-server` | Arranque, servidor HTTP/TLS, apagado ordenado |
+| `internal/config` | Configuración desde el entorno |
+| `internal/httpapi` | Rutas, validación, autenticación, límite de intentos |
+| `internal/store` | Contrato de persistencia (interfaz y tipos) |
+| `internal/store/sqlite` | Implementación SQLite y migraciones |
+| `internal/jobs` | Purga periódica y copias de seguridad |

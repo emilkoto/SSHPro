@@ -6,6 +6,13 @@ info:
     Contract between the SSHPro app and the self-hosted backend.
     The server stores opaque encrypted blobs; see docs/crypto.md and docs/sync.md.
     Binary values (keys, blobs) are base64url strings without padding.
+
+    Responses every operation may return besides the ones listed:
+    400 (invalid input), 401 (missing or expired access token),
+    413 (body too large), 415 (Content-Type is not application/json).
+    Team routes return 404, not 403, to callers who are not members of the
+    team, so team ids cannot be probed; 403 means "member without the
+    required role".
 servers:
   - url: https://sshpro.example.internal
 security:

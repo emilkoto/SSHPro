@@ -1,0 +1,129 @@
+// Iconos propios, SVG en línea (trazo de 1.5 sobre rejilla de 16).
+import type { ReactNode } from "react";
+
+function Svg({ children, size = 16 }: { children: ReactNode; size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {children}
+    </svg>
+  );
+}
+
+type P = { size?: number };
+
+export const IconPlus = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 3v10M3 8h10" />
+  </Svg>
+);
+export const IconClose = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 4l8 8M12 4l-8 8" />
+  </Svg>
+);
+export const IconSearch = (p: P) => (
+  <Svg {...p}>
+    <circle cx="7" cy="7" r="4.25" />
+    <path d="M10.25 10.25L13.5 13.5" />
+  </Svg>
+);
+export const IconChevron = (p: P) => (
+  <Svg {...p}>
+    <path d="M6 4l4 4-4 4" />
+  </Svg>
+);
+export const IconFolder = (p: P) => (
+  <Svg {...p}>
+    <path d="M1.75 4.25c0-.55.45-1 1-1h3.1l1.4 1.5h6c.55 0 1 .45 1 1v6c0 .55-.45 1-1 1H2.75c-.55 0-1-.45-1-1z" />
+  </Svg>
+);
+export const IconFolderPlus = (p: P) => (
+  <Svg {...p}>
+    <path d="M1.75 4.25c0-.55.45-1 1-1h3.1l1.4 1.5h6c.55 0 1 .45 1 1v6c0 .55-.45 1-1 1H2.75c-.55 0-1-.45-1-1z" />
+    <path d="M8 7.25v3.5M6.25 9h3.5" />
+  </Svg>
+);
+export const IconHost = (p: P) => (
+  <Svg {...p}>
+    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.75" />
+    <path d="M4.5 6.25L6.75 8 4.5 9.75M8.5 10h3" />
+  </Svg>
+);
+export const IconGrid = (p: P) => (
+  <Svg {...p}>
+    <rect x="2.25" y="2.25" width="4.5" height="4.5" rx="1" />
+    <rect x="9.25" y="2.25" width="4.5" height="4.5" rx="1" />
+    <rect x="2.25" y="9.25" width="4.5" height="4.5" rx="1" />
+    <rect x="9.25" y="9.25" width="4.5" height="4.5" rx="1" />
+  </Svg>
+);
+export const IconMore = (p: P) => (
+  <Svg {...p}>
+    <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" strokeWidth="2" />
+  </Svg>
+);
+export const IconEdit = (p: P) => (
+  <Svg {...p}>
+    <path d="M10.5 2.75l2.75 2.75-7.5 7.5H3v-2.75z" />
+  </Svg>
+);
+export const IconTrash = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.75 4.25h10.5M6.25 4V2.75h3.5V4M4.25 4.25l.6 9h6.3l.6-9" />
+  </Svg>
+);
+export const IconUp = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 12.5v-9M4.25 7L8 3.25 11.75 7" />
+  </Svg>
+);
+export const IconDown = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 3.5v9M4.25 9L8 12.75 11.75 9" />
+  </Svg>
+);
+export const IconPlug = (p: P) => (
+  <Svg {...p}>
+    <path d="M5.75 1.75v3M10.25 1.75v3M3.75 4.75h8.5v2.5a4.25 4.25 0 01-8.5 0zM8 11.5v2.75" />
+  </Svg>
+);
+export const IconKey = (p: P) => (
+  <Svg {...p}>
+    <circle cx="5" cy="11" r="2.75" />
+    <path d="M7 9l6.25-6.25M10.5 5.5l2 2M12.25 3.75l1.25 1.25" />
+  </Svg>
+);
+export const IconShield = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 1.75l5.25 2v4c0 3.1-2.2 5.4-5.25 6.5-3.05-1.1-5.25-3.4-5.25-6.5v-4z" />
+    <path d="M8 5.25v3.25M8 10.75h.01" />
+  </Svg>
+);
+export const IconRefresh = (p: P) => (
+  <Svg {...p}>
+    <path d="M13.25 8a5.25 5.25 0 11-1.6-3.77M13.25 2.5v2.75H10.5" />
+  </Svg>
+);
+export const IconSplitRight = (p: P) => (
+  <Svg {...p}>
+    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.75" />
+    <path d="M8 2.75v10.5" />
+  </Svg>
+);
+export const IconSplitDown = (p: P) => (
+  <Svg {...p}>
+    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.75" />
+    <path d="M1.75 8h12.5" />
+  </Svg>
+);

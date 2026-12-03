@@ -1,0 +1,25 @@
+# SSHPro backend. Copy .env.example to .env and fill it in first.
+services:
+  sshpro:
+    build:
+      context: .
+      args:
+        VERSION: ${SSHPRO_VERSION:-dev}
+    image: sshpro-server:${SSHPRO_VERSION:-dev}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      SSHPRO_LISTEN: ":8080"
+      SSHPRO_DATA_DIR: /data
+    # Loopback only: put a TLS reverse proxy or the VPN in front of it.
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - sshpro-data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  sshpro-data:

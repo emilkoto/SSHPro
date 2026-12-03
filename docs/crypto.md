@@ -17,6 +17,10 @@ Todas las cadenas de contexto llevan el prefijo `sshpro/v1/`. Cambiar cualquier 
 
 Los parámetros de Argon2id se guardan por usuario, de modo que se pueden endurecer en el futuro sin romper cuentas existentes.
 
+Como el servidor no es de confianza, **el cliente rechaza parámetros débiles**: memoria entre 19 MiB y 1 GiB, entre 2 y 16 iteraciones, paralelismo entre 1 y 16, salt de 16 a 64 bytes. Sin esto, un servidor comprometido podría pedir una derivación barata y atacar por fuerza bruta la clave de autenticación.
+
+La contraseña se normaliza a Unicode NFKC antes de derivar, para que la misma contraseña con tildes o «ñ» dé la misma clave en macOS y en Windows.
+
 ## 2. Jerarquía de claves
 
 ```
@@ -105,7 +109,15 @@ La clave privada del usuario usa el mismo sobre con AAD `"sshpro/v1/user-key" �
 
 **Añadir un miembro:** un admin obtiene la clave pública del invitado, envuelve la TK actual para él y la sube.
 
-Riesgo: un servidor comprometido podría entregar una clave pública falsa. Mitigación: la app muestra la **huella de la clave pública** del invitado (palabras de seguridad) para confirmarla por otro canal antes de aceptar. Con un equipo pequeño es un paso asumible.
+Contenido de la clave envuelta (dentro del sealed box):
+
+```
+"sshpro/v1/team-key" ‖ team_id (16 bytes) ‖ versión (u32 BE) ‖ TK (32 bytes)
+```
+
+El cliente comprueba el team y la versión al desenvolver, así que el servidor no puede hacer pasar una clave por la de otro team ni por otra versión.
+
+Riesgo: un servidor comprometido podría entregar una clave pública falsa. Mitigación: la app muestra la **huella de la clave pública** del invitado para confirmarla por otro canal antes de aceptar. La huella son los primeros 10 bytes de `SHA-256("sshpro/v1/fingerprint" ‖ clave pública)` en base32, en cuatro grupos (`ABCD-EFGH-IJKL-MNOP`). Con un equipo pequeño es un paso asumible.
 
 **Expulsar a un miembro:** el cliente del admin, en una sola operación atómica (`rotate-key`):
 
@@ -157,3 +169,5 @@ El servidor rechaza escrituras con una versión de TK antigua.
 - Descifrado con AAD alterado, nonce alterado o un bit cambiado → debe fallar.
 - Ida y vuelta del relleno para tamaños 0, 255, 256 y 257 bytes.
 - Revisión de seguridad independiente antes de la fase 5.
+
+Estado actual: HKDF está contrastado con una implementación independiente (Python `hmac`/`hashlib`) y base32 con los vectores del RFC 4648. El valor fijado de Argon2id y el resto son vectores de regresión generados por este mismo código: detectan cambios accidentales, pero **falta contrastar Argon2id, XChaCha20-Poly1305 y el sealed box con otra implementación** (por ejemplo libsodium).

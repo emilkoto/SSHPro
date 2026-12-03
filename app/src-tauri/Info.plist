@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Without this macOS blocks connections to LAN and VPN addresses
+	     ("No route to host") instead of asking the user for permission. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>SSHPro necesita acceso a la red local para conectar por SSH a servidores de tu red y de tus VPN.</string>
+</dict>
+</plist>

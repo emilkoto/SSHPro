@@ -8,6 +8,16 @@
 //! Decrypted secrets never leave this crate: the UI receives names and
 //! metadata, not private keys or passwords.
 
+pub mod error;
+pub mod keys;
+pub mod model;
+pub mod probe;
+pub mod secrets;
+pub mod session;
+pub mod store;
+
+pub use error::{CoreError, Result};
+
 /// Version of the core crate, shown in the app's About screen.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

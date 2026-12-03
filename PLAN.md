@@ -1,7 +1,7 @@
 # SSHPro — Análisis y plan de trabajo
 
 Cliente SSH/SFTP self-hosted para la empresa (sustituto de Termius).
-Estado: **fase 0 cerrada en macOS** — especificaciones, contrato de API, backend Go, crates Rust y app Tauri compilan y pasan sus pruebas. Pendiente: verificar la compilación en Windows (CI, cuando el repositorio esté en GitHub). Siguiente: fase 1.
+Estado (2026-12-03): **fases 0, 1 y 3 hechas en macOS** — terminal SSH con claves guardadas y split de paneles; backend Go completo y probado; crate de criptografía listo. Falta la fase 2 (SFTP + editor) y la 4 (conectar la app con el backend: login, bóveda cifrada y sync). Texto anterior: fase 0 cerrada en macOS — especificaciones, contrato de API, backend Go, crates Rust y app Tauri compilan y pasan sus pruebas. Pendiente: verificar la compilación en Windows (CI, cuando el repositorio esté en GitHub). Siguiente: fase 1.
 
 ## 1. Resumen del producto
 
@@ -89,7 +89,7 @@ Usuario ─┬─ miembro de ─► Team (siempre uno personal + los compartidos
 
 - Cada elemento es un registro cifrado con `id`, `revisión` y marca de borrado.
 - Sync incremental por cursor: "dame lo cambiado desde X" / "sube mis cambios".
-- Conflictos: gana la última escritura por elemento, guardando la versión perdedora en un historial. Sin CRDT: para este tipo de datos no compensa.
+- Conflictos: gana el primero que llega al servidor; el otro conserva su versión en local y recibe un aviso para reaplicarla (detalle en `docs/sync.md`). Sin CRDT: para este tipo de datos no compensa.
 - La app admite **varias URLs de backend** (VPN / pública), igual que los hosts.
 
 ### 4.4 SFTP y arrastrar y soltar
@@ -138,6 +138,13 @@ La fase 0 se hace en serie (define los contratos). Después hay cuatro líneas d
 - **D — Criptografía y sync:** crate compartido con vectores de prueba (`crypto/`).
 
 Las fases 1-2 usan A+B; la 3 usa C y puede arrancar a la vez que la 1; la 4 une D con todo lo demás. Cada línea lleva sus propios tests, y la criptografía una revisión de seguridad independiente antes de la fase 5.
+
+## 6.1 Pendiente de decidir (salió al implementar el backend)
+
+- **Baja de un usuario:** no existe forma de desactivar una cuenta. Hoy un empleado que se va puede ser expulsado de los teams, pero sigue pudiendo entrar a su cuenta y a su team personal. Propuesta: `DELETE /v1/admin/users/{id}` que revoque dispositivos y bloquee el login.
+- **Salir de un team:** un miembro no puede salirse por sí mismo; solo un admin lo expulsa (con rotación de clave).
+- **Renovación de sesión estricta:** si se pierde la respuesta de una renovación (corte de VPN), el dispositivo queda revocado y hay que volver a entrar. Alternativa: ventana de gracia corta.
+- **Rotación de clave en una sola petición:** limita el tamaño de un team a 64 MiB de datos cifrados. De sobra para el uso previsto.
 
 ## 7. Decisiones tomadas (2026-12-03)
 

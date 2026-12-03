@@ -1,0 +1,414 @@
+import { useMemo, useState, type FormEvent } from "react";
+import { backend, errorMessage, type Category, type Host, type Id, type SshKey } from "../ipc";
+import { IconDown, IconKey, IconPlus, IconTrash, IconUp } from "../icons";
+import { flattenCategories } from "../tree";
+import {
+  draftFromHost,
+  draftToInput,
+  hasErrors,
+  keySummary,
+  newEndpointDraft,
+  validateHostDraft,
+  type EndpointDraft,
+  type HostDraft,
+} from "../validation";
+import { Modal } from "./Modal";
+
+type Props = {
+  host: Host | null; // null = nuevo
+  defaultCategoryId: Id | null;
+  categories: Category[];
+  keys: SshKey[];
+  /** Se importó una clave: hay que volver a pedir la bóveda. */
+  onKeysChanged: () => Promise<void> | void;
+  onSaved: (host: Host) => void;
+  /** El host cambió sin cerrar el editor (p. ej. contraseña olvidada). */
+  onHostUpdated: (host: Host) => void;
+  onClose: () => void;
+};
+
+export function HostEditor({
+  host,
+  defaultCategoryId,
+  categories,
+  keys,
+  onKeysChanged,
+  onSaved,
+  onHostUpdated,
+  onClose,
+}: Props) {
+  const [draft, setDraft] = useState<HostDraft>(() => draftFromHost(host, defaultCategoryId, keys));
+  const [showErrors, setShowErrors] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [passwordSaved, setPasswordSaved] = useState(host?.password_saved ?? false);
+  const [forgetting, setForgetting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  // Clave recién importada: se muestra aunque la bóveda aún no se haya refrescado.
+  const [imported, setImported] = useState<SshKey | null>(null);
+
+  const keyOptions = useMemo(
+    () => (imported && !keys.some((k) => k.id === imported.id) ? [...keys, imported] : keys),
+    [keys, imported],
+  );
+  const selectedKey = keyOptions.find((k) => k.id === draft.keyId) ?? null;
+  const keyMissing = draft.authType === "key" && draft.keyId !== null && !selectedKey;
+
+  const importKey = async () => {
+    setImporting(true);
+    setServerError(null);
+    try {
+      const key = await backend.keyImport();
+      if (key) {
+        setImported(key);
+        setDraft((d) => ({ ...d, authType: "key", keyId: key.id }));
+        await onKeysChanged();
+      }
+    } catch (err) {
+      setServerError(errorMessage(err));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const errors = useMemo(() => validateHostDraft(draft), [draft]);
+  const shown = showErrors ? errors : { endpointRows: {} as typeof errors.endpointRows };
+  const options = useMemo(() => flattenCategories(categories), [categories]);
+
+  const set = <K extends keyof HostDraft>(key: K, value: HostDraft[K]) =>
+    setDraft((d) => ({ ...d, [key]: value }));
+
+  const setEndpoint = (key: string, patch: Partial<EndpointDraft>) =>
+    setDraft((d) => ({
+      ...d,
+      endpoints: d.endpoints.map((e) => (e.key === key ? { ...e, ...patch } : e)),
+    }));
+
+  const moveEndpoint = (index: number, delta: number) =>
+    setDraft((d) => {
+      const to = index + delta;
+      if (to < 0 || to >= d.endpoints.length) return d;
+      const endpoints = [...d.endpoints];
+      [endpoints[index], endpoints[to]] = [endpoints[to], endpoints[index]];
+      return { ...d, endpoints };
+    });
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setShowErrors(true);
+    if (hasErrors(errors) || saving) return;
+    setSaving(true);
+    setServerError(null);
+    try {
+      onSaved(await backend.hostSave(draftToInput(draft)));
+    } catch (err) {
+      setServerError(errorMessage(err));
+      setSaving(false);
+    }
+  };
+
+  const forget = async () => {
+    if (!host) return;
+    setForgetting(true);
+    setServerError(null);
+    try {
+      const updated = await backend.hostForgetPassword(host.id);
+      setPasswordSaved(updated.password_saved);
+      onHostUpdated(updated);
+    } catch (err) {
+      setServerError(errorMessage(err));
+    } finally {
+      setForgetting(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={host ? `Editar ${host.name}` : "Nuevo host"}
+      onClose={onClose}
+      width={640}
+      footer={
+        <>
+          {serverError && (
+            <span className="form-error form-error--footer" role="alert">
+              {serverError}
+            </span>
+          )}
+          <button type="button" className="btn" onClick={onClose}>
+            Cancelar
+          </button>
+          <button type="submit" form="host-form" className="btn btn--primary" disabled={saving}>
+            {saving ? "Guardando…" : "Guardar"}
+          </button>
+        </>
+      }
+    >
+      <form id="host-form" className="form" onSubmit={submit} noValidate>
+        <div className="form__grid">
+          <label className="field">
+            <span className="field__label">Nombre</span>
+            <input
+              value={draft.name}
+              onChange={(e) => set("name", e.target.value)}
+              aria-invalid={Boolean(shown.name)}
+              placeholder="web-01"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            {shown.name && <span className="form-error">{shown.name}</span>}
+          </label>
+          <label className="field">
+            <span className="field__label">Categoría</span>
+            <select
+              value={draft.category_id ?? ""}
+              onChange={(e) => set("category_id", e.target.value || null)}
+            >
+              <option value="">Sin categoría</option>
+              {options.map(({ category, depth }) => (
+                <option key={category.id} value={category.id}>
+                  {"  ".repeat(depth) + category.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field__label">Usuario</span>
+            <input
+              value={draft.username}
+              onChange={(e) => set("username", e.target.value)}
+              aria-invalid={Boolean(shown.username)}
+              placeholder="root"
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+            />
+            {shown.username && <span className="form-error">{shown.username}</span>}
+          </label>
+        </div>
+
+        <div className="field">
+          <span className="field__label" id="auth-label">
+            Autenticación
+          </span>
+          <div className="segmented segmented--3" role="radiogroup" aria-labelledby="auth-label">
+            {(
+              [
+                ["password", "Contraseña"],
+                ["key", "Clave guardada"],
+                ["key_file", "Archivo de este equipo"],
+              ] as const
+            ).map(([value, label]) => (
+              <label key={value} className={draft.authType === value ? "is-active" : ""}>
+                <input
+                  type="radio"
+                  name="auth"
+                  checked={draft.authType === value}
+                  onChange={() => set("authType", value)}
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+        </div>
+
+        {draft.authType === "key" && (
+          <div className="field">
+            <span className="field__label" id="key-label">
+              Clave
+            </span>
+            <div className="key-picker">
+              <select
+                aria-labelledby="key-label"
+                aria-invalid={Boolean(shown.keyId) || keyMissing}
+                value={draft.keyId ?? ""}
+                onChange={(e) => set("keyId", e.target.value || null)}
+              >
+                <option value="">
+                  {keyOptions.length === 0 ? "No hay claves guardadas" : "Selecciona una clave…"}
+                </option>
+                {keyMissing && <option value={draft.keyId ?? ""}>Clave eliminada</option>}
+                {keyOptions.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {keySummary(k)}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="btn" onClick={importKey} disabled={importing}>
+                {importing ? "Importando…" : "Importar clave…"}
+              </button>
+            </div>
+            {shown.keyId && <span className="form-error">{shown.keyId}</span>}
+            {keyMissing && (
+              <span className="form-error">La clave de este host ya no existe. Elige otra.</span>
+            )}
+            {selectedKey?.encrypted && (
+              <span className="muted field__hint">
+                {selectedKey.passphrase_saved
+                  ? "Protegida con passphrase (guardada en el llavero)."
+                  : "Protegida con passphrase: se pedirá al conectar."}
+              </span>
+            )}
+          </div>
+        )}
+
+        {draft.authType === "key_file" && (
+          <label className="field">
+            <span className="field__label">
+              Ruta de la clave privada{" "}
+              <span className="muted">— solo vale en este equipo; no se comparte</span>
+            </span>
+            <input
+              value={draft.keyPath}
+              onChange={(e) => set("keyPath", e.target.value)}
+              aria-invalid={Boolean(shown.keyPath)}
+              placeholder="~/.ssh/id_ed25519"
+              autoComplete="off"
+              spellCheck={false}
+              className="mono"
+            />
+            {shown.keyPath && <span className="form-error">{shown.keyPath}</span>}
+          </label>
+        )}
+
+        {host && (passwordSaved || draft.authType !== "key") && (
+          <div className="keychain">
+            <IconKey />
+            {passwordSaved ? (
+              <>
+                <span>Hay un secreto guardado en el llavero del sistema para este host.</span>
+                <button type="button" className="btn btn--sm" onClick={forget} disabled={forgetting}>
+                  {forgetting ? "Olvidando…" : "Olvidar"}
+                </button>
+              </>
+            ) : (
+              <span className="muted">
+                Sin secreto guardado. Se pedirá al conectar y podrás guardarlo en el llavero.
+              </span>
+            )}
+          </div>
+        )}
+
+        <fieldset className="endpoints">
+          <legend>
+            Endpoints <span className="muted">— el orden es la prioridad de conexión</span>
+          </legend>
+          {draft.endpoints.length > 0 && (
+            <div className="endpoints__head" aria-hidden="true">
+              <span />
+              <span>Etiqueta</span>
+              <span>Dirección</span>
+              <span>Puerto</span>
+              <span />
+            </div>
+          )}
+          {draft.endpoints.map((ep, i) => {
+            const rowErr = shown.endpointRows[ep.key];
+            return (
+              <div key={ep.key} className="endpoints__item">
+                <div className="endpoints__row">
+                  <span className="endpoints__prio">{i + 1}</span>
+                  <input
+                    value={ep.label}
+                    onChange={(e) => setEndpoint(ep.key, { label: e.target.value })}
+                    placeholder="VPN1"
+                    aria-label={`Etiqueta del endpoint ${i + 1}`}
+                    autoComplete="off"
+                  />
+                  <input
+                    value={ep.address}
+                    onChange={(e) => setEndpoint(ep.key, { address: e.target.value })}
+                    placeholder="10.0.0.5 o host.ejemplo.net"
+                    aria-label={`Dirección del endpoint ${i + 1}`}
+                    aria-invalid={Boolean(rowErr?.address)}
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    className="mono"
+                  />
+                  <input
+                    value={ep.port}
+                    onChange={(e) => setEndpoint(ep.key, { port: e.target.value })}
+                    inputMode="numeric"
+                    aria-label={`Puerto del endpoint ${i + 1}`}
+                    aria-invalid={Boolean(rowErr?.port)}
+                    autoComplete="off"
+                    className="mono"
+                  />
+                  <span className="endpoints__btns">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={`Subir endpoint ${i + 1}`}
+                      title="Subir prioridad"
+                      disabled={i === 0}
+                      onClick={() => moveEndpoint(i, -1)}
+                    >
+                      <IconUp />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={`Bajar endpoint ${i + 1}`}
+                      title="Bajar prioridad"
+                      disabled={i === draft.endpoints.length - 1}
+                      onClick={() => moveEndpoint(i, 1)}
+                    >
+                      <IconDown />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn--danger"
+                      aria-label={`Quitar endpoint ${i + 1}`}
+                      title="Quitar"
+                      onClick={() =>
+                        set(
+                          "endpoints",
+                          draft.endpoints.filter((e) => e.key !== ep.key),
+                        )
+                      }
+                    >
+                      <IconTrash />
+                    </button>
+                  </span>
+                </div>
+                {rowErr && (
+                  <span className="form-error endpoints__error">
+                    {[rowErr.address, rowErr.port].filter(Boolean).join(" ")}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+          {shown.endpoints && <span className="form-error">{shown.endpoints}</span>}
+          <button
+            type="button"
+            className="btn btn--sm btn--ghost"
+            onClick={() => set("endpoints", [...draft.endpoints, newEndpointDraft()])}
+          >
+            <IconPlus /> Añadir endpoint
+          </button>
+        </fieldset>
+
+        <label className="field">
+          <span className="field__label">
+            Etiquetas <span className="muted">— separadas por comas</span>
+          </span>
+          <input
+            value={draft.tagsText}
+            onChange={(e) => set("tagsText", e.target.value)}
+            placeholder="producción, nginx"
+            autoComplete="off"
+          />
+        </label>
+        <label className="field">
+          <span className="field__label">Notas</span>
+          <textarea
+            rows={3}
+            value={draft.notes}
+            onChange={(e) => set("notes", e.target.value)}
+          />
+        </label>
+      </form>
+    </Modal>
+  );
+}

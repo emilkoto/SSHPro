@@ -26,7 +26,7 @@ GET /v1/teams/{team_id}/changes?since={cursor}&limit=500
 → { items: [...], next_cursor, has_more }
 ```
 
-Devuelve los elementos con `seq > since`, ordenados. Si un elemento cambió varias veces, solo aparece su estado actual. El cliente repite mientras `has_more` sea verdadero y guarda `next_cursor` en la misma transacción local en la que aplica los elementos.
+Devuelve los elementos con `seq > since`, ordenados. Una página se corta al llegar a `limit` o a 8 MiB de blobs, lo que ocurra antes (`has_more` lo indica). Si un elemento cambió varias veces, solo aparece su estado actual. El cliente repite mientras `has_more` sea verdadero y guarda `next_cursor` en la misma transacción local en la que aplica los elementos.
 
 ## 3. Subir cambios (push)
 
@@ -46,6 +46,13 @@ Cada cambio se evalúa por separado:
 | Rol de solo lectura | `forbidden` | No se escribe |
 
 `change_id` (UUID generado por el cliente) hace el push **idempotente**: si se repite por un corte de red, el servidor devuelve el resultado original.
+
+Precisiones:
+
+- Solo se recuerdan los cambios `applied` (durante 90 días). Los demás estados no escribieron nada y se vuelven a evaluar, lo que permite reintentar con el mismo `change_id` tras recifrar por un `stale_key`.
+- Reutilizar un `change_id` para otro elemento u otro contenido devuelve `conflict`.
+- `stale_key` se devuelve cuando `key_version` es **distinta** de la actual del team, no solo cuando es anterior.
+- Límites: 500 cambios por petición, 256 KiB por blob; el blob va vacío si y solo si `deleted` es verdadero.
 
 ## 4. Conflictos
 
@@ -89,7 +96,7 @@ Se dispara al arrancar, al recuperar la red, 2 segundos después de un cambio lo
 ## 8. Borrados y dispositivos muy desfasados
 
 - Las marcas de borrado se conservan 90 días.
-- Si el cursor de un cliente es anterior a lo que el servidor conserva, responde `410 Gone` y el cliente hace una **resincronización completa** del team: descarga todo y elimina localmente lo que ya no exista, conservando su `outbox`.
+- Si el cursor de un cliente es anterior a lo que el servidor conserva, **o posterior a la cabeza del team** (servidor restaurado desde una copia), responde `410 Gone` y el cliente hace una **resincronización completa** del team: descarga todo y elimina localmente lo que ya no exista, conservando su `outbox`.
 
 ## 9. Rotación de clave de team
 

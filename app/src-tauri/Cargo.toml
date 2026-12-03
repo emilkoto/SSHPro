@@ -24,3 +24,5 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sshpro-core = { path = "../../core" }
+uuid = { version = "1.29.3", features = ["serde"] }
+tauri-plugin-dialog = "2"

@@ -1,0 +1,169 @@
+//! Data model exposed to the UI. See `docs/ipc.md`.
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::error::{CoreError, Result};
+
+pub const DEFAULT_SSH_PORT: u16 = 22;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Endpoint {
+    pub id: Uuid,
+    pub label: String,
+    pub address: String,
+    pub port: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct EndpointInput {
+    #[serde(default)]
+    pub id: Option<Uuid>,
+    pub label: String,
+    pub address: String,
+    pub port: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AuthMethod {
+    Password,
+    /// A key imported into the app (see [`SshKey`]).
+    Key {
+        key_id: Uuid,
+    },
+    /// A key file on this computer, referenced by path; never shared.
+    KeyFile {
+        path: String,
+    },
+}
+
+/// A private key imported into the app. Only public details live here; the
+/// key material is stored separately and never reaches the UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshKey {
+    pub id: Uuid,
+    pub name: String,
+    /// `None` when it cannot be known without the passphrase.
+    pub key_type: Option<String>,
+    pub fingerprint: Option<String>,
+    pub encrypted: bool,
+    #[serde(default)]
+    pub passphrase_saved: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Host {
+    pub id: Uuid,
+    pub name: String,
+    pub category_id: Option<Uuid>,
+    /// Array order is the connection priority.
+    pub endpoints: Vec<Endpoint>,
+    pub username: String,
+    pub auth: AuthMethod,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub notes: String,
+    /// A password or passphrase for this host is stored in the system keychain.
+    #[serde(default)]
+    pub password_saved: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct HostInput {
+    #[serde(default)]
+    pub id: Option<Uuid>,
+    pub name: String,
+    #[serde(default)]
+    pub category_id: Option<Uuid>,
+    pub endpoints: Vec<EndpointInput>,
+    pub username: String,
+    pub auth: AuthMethod,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Category {
+    pub id: Uuid,
+    pub name: String,
+    pub parent_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CategoryInput {
+    #[serde(default)]
+    pub id: Option<Uuid>,
+    pub name: String,
+    #[serde(default)]
+    pub parent_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Vault {
+    pub categories: Vec<Category>,
+    pub hosts: Vec<Host>,
+    pub keys: Vec<SshKey>,
+}
+
+/// A server host key the user has accepted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownHost {
+    pub address: String,
+    pub port: u16,
+    pub key_type: String,
+    /// `SHA256:...`
+    pub fingerprint: String,
+}
+
+impl HostInput {
+    /// Trims text fields and checks the rules listed in `docs/ipc.md`.
+    pub fn normalize(mut self) -> Result<Self> {
+        self.name = self.name.trim().to_string();
+        self.username = self.username.trim().to_string();
+        if self.name.is_empty() {
+            return Err(invalid("El nombre del host no puede estar vacío"));
+        }
+        if self.username.is_empty() {
+            return Err(invalid("El usuario no puede estar vacío"));
+        }
+        if self.endpoints.is_empty() {
+            return Err(invalid("El host necesita al menos un endpoint"));
+        }
+        for ep in &mut self.endpoints {
+            ep.label = ep.label.trim().to_string();
+            ep.address = ep.address.trim().to_string();
+            if ep.address.is_empty() {
+                return Err(invalid("La dirección del endpoint no puede estar vacía"));
+            }
+            if ep.address.chars().any(char::is_whitespace) {
+                return Err(invalid(
+                    "La dirección del endpoint no puede contener espacios",
+                ));
+            }
+            if ep.port == 0 {
+                return Err(invalid("El puerto debe estar entre 1 y 65535"));
+            }
+        }
+        if let AuthMethod::KeyFile { path } = &mut self.auth {
+            *path = path.trim().to_string();
+            if path.is_empty() {
+                return Err(invalid("Indica la ruta de la clave privada"));
+            }
+        }
+        self.tags = self
+            .tags
+            .iter()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect();
+        Ok(self)
+    }
+}
+
+fn invalid(msg: &str) -> CoreError {
+    CoreError::Invalid(msg.to_string())
+}

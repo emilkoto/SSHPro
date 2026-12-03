@@ -3,6 +3,34 @@
 //! The authoritative description of every construction here is
 //! `docs/crypto.md`. This crate is shared by the desktop and mobile apps, so
 //! it must stay free of platform-specific code and of any I/O.
+//!
+//! Typical flows:
+//!
+//! - **Sign-up:** [`KdfParams::generate`] → [`MasterKey::derive`] →
+//!   [`UserKeypair::generate`], sealed twice (password KEK and
+//!   [`RecoveryKey`] KEK) → [`TeamKey::generate`] for the personal team,
+//!   wrapped for the user's own public key.
+//! - **Sign-in:** [`MasterKey::derive`] with the server's parameters →
+//!   send [`MasterKey::auth_key`] → [`UserKeypair::open`] →
+//!   [`TeamKey::unwrap`] for each team.
+//! - **Data:** [`TeamKey::encrypt_item`] / [`TeamKey::decrypt_item`].
+
+mod base32;
+mod envelope;
+mod error;
+mod kdf;
+mod keys;
+
+pub use error::{CryptoError, Result};
+pub use kdf::{KdfParams, MasterKey, SALT_LEN};
+pub use keys::{item_key_version, public_key_fingerprint, Id, RecoveryKey, TeamKey, UserKeypair};
+
+/// Fills an array from the operating system's CSPRNG.
+pub(crate) fn random_array<const N: usize>() -> Result<[u8; N]> {
+    let mut bytes = [0u8; N];
+    getrandom::fill(&mut bytes).map_err(|_| CryptoError::Rng)?;
+    Ok(bytes)
+}
 
 /// Domain-separation labels. Changing any of these breaks compatibility with
 /// existing data; introduce a `v2` label instead.
