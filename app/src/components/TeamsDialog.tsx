@@ -104,13 +104,39 @@ type ManageProps = CommonProps & {
   team: Team;
   ownEmail: string | null;
   onRenamed: (team: Team) => void;
+  onDeleted: (team: Team) => void;
 };
 
-export function TeamManageDialog({ team, signedIn, ownEmail, onOpenAccount, onRenamed, onClose }: ManageProps) {
+export function TeamManageDialog({
+  team,
+  signedIn,
+  ownEmail,
+  onOpenAccount,
+  onRenamed,
+  onDeleted,
+  onClose,
+}: ManageProps) {
   const [name, setName] = useState(team.name);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const canRename = signedIn && !team.personal && team.role === "admin";
+  const [deleting, setDeleting] = useState<"closed" | "confirm" | "busy">("closed");
+  const [typed, setTyped] = useState("");
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const remove = async (e: FormEvent) => {
+    e.preventDefault();
+    if (deleting !== "confirm" || typed.trim() !== team.name) return;
+    setDeleting("busy");
+    setDeleteError(null);
+    try {
+      await backend.teamDelete(team.id);
+      onDeleted(team);
+    } catch (err) {
+      setDeleteError(errorMessage(err));
+      setDeleting("confirm");
+    }
+  };
 
   const rename = async (e: FormEvent) => {
     e.preventDefault();
@@ -136,10 +162,12 @@ export function TeamManageDialog({ team, signedIn, ownEmail, onOpenAccount, onRe
     <Modal
       title={`Team ${team.name}`}
       icon={<IconUsers size={20} />}
-      onClose={onClose}
-      width={600}
+      onClose={() => {
+        if (deleting !== "busy") onClose();
+      }}
+      width={640}
       footer={
-        <button type="button" className="btn" onClick={onClose}>
+        <button type="button" className="btn" onClick={onClose} disabled={deleting === "busy"}>
           Cerrar
         </button>
       }
@@ -191,6 +219,77 @@ export function TeamManageDialog({ team, signedIn, ownEmail, onOpenAccount, onRe
             Sin cuenta, este team vive solo en este equipo. Inicia sesión para sincronizarlo y
             para crear teams compartidos.
           </NeedsAccount>
+        )}
+
+        {canRename && (
+          <section className="account__section">
+            <h3>Eliminar team</h3>
+            {deleting === "closed" ? (
+              <div className="account__sync">
+                <span className="muted">
+                  Borra el team con todos sus hosts, categorías y claves, para todos sus miembros.
+                </span>
+                <button
+                  type="button"
+                  className="btn btn--sm btn--danger-outline"
+                  onClick={() => setDeleting("confirm")}
+                >
+                  Eliminar team…
+                </button>
+              </div>
+            ) : (
+              <form className="form alert alert--danger" onSubmit={remove} noValidate>
+                <p>
+                  <strong>Esto no se puede deshacer.</strong> Se eliminan el team «{team.name}» y
+                  todos sus hosts, categorías y claves, en el servidor y en los equipos de todos
+                  sus miembros.
+                </p>
+                <label className="field">
+                  <span className="field__label">
+                    Para confirmar, escribe el nombre del team: <strong>{team.name}</strong>
+                  </span>
+                  <input
+                    value={typed}
+                    onChange={(e) => {
+                      setTyped(e.target.value);
+                      setDeleteError(null);
+                    }}
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    disabled={deleting === "busy"}
+                    autoFocus
+                  />
+                </label>
+                {deleteError && (
+                  <span className="form-error" role="alert">
+                    {deleteError}
+                  </span>
+                )}
+                <div className="account__blocked-actions">
+                  <button
+                    type="button"
+                    className="btn btn--sm"
+                    disabled={deleting === "busy"}
+                    onClick={() => {
+                      setDeleting("closed");
+                      setTyped("");
+                      setDeleteError(null);
+                    }}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn--sm btn--danger"
+                    disabled={deleting === "busy" || typed.trim() !== team.name}
+                  >
+                    {deleting === "busy" ? "Eliminando team…" : "Eliminar el team para siempre"}
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
         )}
       </div>
     </Modal>

@@ -41,6 +41,9 @@ export const tauriBackend: Backend = {
   accountLogin: (email, password) => invoke("account_login", { email, password }),
   accountLogout: (force) => invoke("account_logout", { force }),
 
+  accountSetPassword: (current_password, new_password) =>
+    invoke("account_set_password", { current_password, new_password }),
+
   syncStatus: () => invoke("sync_status"),
   syncNow: () => invoke("sync_now"),
 
@@ -48,7 +51,18 @@ export const tauriBackend: Backend = {
   teamRename: (id, name) => invoke("team_rename", { id, name }),
   teamMembers: (team_id) => invoke("team_members", { team_id }),
   teamAddMember: (team_id, email, role) => invoke("team_add_member", { team_id, email, role }),
+  teamRemoveMember: (team_id, user_id) => invoke("team_remove_member", { team_id, user_id }),
+  teamSetRole: (team_id, user_id, role) => invoke("team_set_role", { team_id, user_id, role }),
+  teamDelete: (id) => invoke("team_delete", { id }),
   inviteCreate: (email) => invoke("invite_create", { email }),
+
+  adminUsers: () => invoke("admin_users"),
+  adminUserCreate: (email, password, is_server_admin, teams) =>
+    invoke("admin_user_create", { email, password, is_server_admin, teams }),
+  adminUserUpdate: (user_id, disabled, is_server_admin) =>
+    invoke("admin_user_update", { user_id, disabled, is_server_admin }),
+  adminUserReset: (user_id, password, teams) =>
+    invoke("admin_user_reset", { user_id, password, teams }),
 
   onSyncStatus: (cb) => listen<SyncStatus>("sync_status", (e) => cb(e.payload)),
   onVaultChanged: (cb) => listen("vault_changed", () => cb()),

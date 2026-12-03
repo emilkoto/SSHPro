@@ -62,13 +62,16 @@ func membershipToJSON(m store.Membership) membershipJSON {
 }
 
 type accountJSON struct {
-	UserID        string           `json:"user_id"`
-	Email         string           `json:"email"`
-	IsServerAdmin bool             `json:"is_server_admin"`
-	KDF           kdfJSON          `json:"kdf"`
-	PublicKey     b64              `json:"public_key"`
-	EncPrivateKey b64              `json:"enc_private_key"`
-	Teams         []membershipJSON `json:"teams"`
+	UserID        string  `json:"user_id"`
+	Email         string  `json:"email"`
+	IsServerAdmin bool    `json:"is_server_admin"`
+	KDF           kdfJSON `json:"kdf"`
+	PublicKey     b64     `json:"public_key"`
+	EncPrivateKey b64     `json:"enc_private_key"`
+	// MustChangePassword: the key material is the temporary one an admin
+	// generated; the client has to replace it with POST /v1/me/rekey.
+	MustChangePassword bool             `json:"must_change_password"`
+	Teams              []membershipJSON `json:"teams"`
 }
 
 type sessionJSON struct {
@@ -88,7 +91,8 @@ func (a *api) account(ctx context.Context, userID string) (accountJSON, error) {
 	}
 	acc := accountJSON{
 		UserID: u.ID, Email: u.Email, IsServerAdmin: u.IsServerAdmin, KDF: kdfToJSON(u.KDF),
-		PublicKey: u.PublicKey, EncPrivateKey: u.EncPrivateKey, Teams: make([]membershipJSON, 0, len(ms)),
+		PublicKey: u.PublicKey, EncPrivateKey: u.EncPrivateKey, MustChangePassword: u.MustChangePassword,
+		Teams: make([]membershipJSON, 0, len(ms)),
 	}
 	for _, m := range ms {
 		acc.Teams = append(acc.Teams, membershipToJSON(m))
@@ -286,6 +290,10 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) error {
 	if !a.checkAuthKey(req.AuthKey, stored) {
 		return errInvalidCredentials
 	}
+	// Only someone holding the right key learns that the account is disabled.
+	if u.Disabled {
+		return errAccountDisabled
+	}
 	d, tokens := a.newDevice(deviceName)
 	if err := a.st.CreateDevice(r.Context(), u.ID, d); err != nil {
 		return err
@@ -329,7 +337,8 @@ func (a *api) logout(w http.ResponseWriter, r *http.Request, sess *store.Session
 }
 
 // verifyRecovery checks an email + recovery auth key pair. Any failure is the
-// same invalid_credentials error.
+// same invalid_credentials error; a disabled account is reported as such only
+// once the key has been verified.
 func (a *api) verifyRecovery(r *http.Request, rawEmail string, key b64) (*store.User, error) {
 	email, err := normEmail(rawEmail)
 	if err != nil {
@@ -351,6 +360,9 @@ func (a *api) verifyRecovery(r *http.Request, rawEmail string, key b64) (*store.
 	}
 	if !a.checkAuthKey(key, stored) {
 		return nil, errInvalidCredentials
+	}
+	if u.Disabled {
+		return nil, errAccountDisabled
 	}
 	return u, nil
 }

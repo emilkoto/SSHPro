@@ -111,7 +111,11 @@ func NewRouter(d Deps) http.Handler {
 
 	mux := http.NewServeMux()
 	pub := func(pattern string, h handlerFunc) { mux.Handle(pattern, a.handle(h)) }
-	priv := func(pattern string, h authedFunc) { mux.Handle(pattern, a.handle(a.authed(h))) }
+	priv := func(pattern string, h authedFunc) { mux.Handle(pattern, a.handle(a.authed(h, false))) }
+	// Routes that stay reachable while the account still has the temporary
+	// password an admin gave it: enough to see the account, replace the key
+	// material and sign out.
+	privPending := func(pattern string, h authedFunc) { mux.Handle(pattern, a.handle(a.authed(h, true))) }
 
 	pub("GET /healthz", a.health)
 
@@ -119,11 +123,12 @@ func NewRouter(d Deps) http.Handler {
 	pub("POST /v1/auth/register", a.register)
 	pub("POST /v1/auth/login", a.login)
 	pub("POST /v1/auth/refresh", a.refresh)
-	priv("POST /v1/auth/logout", a.logout)
+	privPending("POST /v1/auth/logout", a.logout)
 	pub("POST /v1/auth/recover", a.recoverAccount)
 	pub("POST /v1/auth/recover/start", a.recoverStart)
 
-	priv("GET /v1/me", a.getMe)
+	privPending("GET /v1/me", a.getMe)
+	privPending("POST /v1/me/rekey", a.rekey)
 	priv("PUT /v1/me/password", a.changePassword)
 	priv("GET /v1/me/devices", a.listDevices)
 	priv("DELETE /v1/me/devices/{device_id}", a.revokeDevice)
@@ -142,6 +147,10 @@ func NewRouter(d Deps) http.Handler {
 	priv("GET /v1/admin/invites", a.listInvites)
 	priv("POST /v1/admin/invites", a.createInvite)
 	priv("DELETE /v1/admin/invites/{invite_id}", a.revokeInvite)
+	priv("GET /v1/admin/users", a.listUsers)
+	priv("POST /v1/admin/users", a.createUser)
+	priv("PATCH /v1/admin/users/{user_id}", a.updateUser)
+	priv("POST /v1/admin/users/{user_id}/reset", a.resetUser)
 
 	return a.recoverPanics(a.accessLog(securityHeaders(mux)))
 }
@@ -158,8 +167,9 @@ func (a *api) handle(h handlerFunc) http.Handler {
 	})
 }
 
-// authed resolves the bearer access token before running h.
-func (a *api) authed(h authedFunc) handlerFunc {
+// authed resolves the bearer access token before running h. Unless
+// allowPending is set, accounts that must change their password are refused.
+func (a *api) authed(h authedFunc, allowPending bool) handlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok || token == "" || len(token) > maxTokenLen {
@@ -168,6 +178,9 @@ func (a *api) authed(h authedFunc) handlerFunc {
 		sess, err := a.st.SessionByAccessHash(r.Context(), hashToken(token))
 		if err != nil {
 			return err
+		}
+		if sess.MustChangePassword && !allowPending {
+			return errPasswordChangeRequired
 		}
 		return h(w, r, sess)
 	}

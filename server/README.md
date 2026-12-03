@@ -81,7 +81,27 @@ curl -X POST https://sshpro.example.internal/v1/admin/invites \
 
 La respuesta incluye `token` **una sola vez**. La invitación vale para ese correo, un solo uso y 7 días. `GET /v1/admin/invites` lista las pendientes y `DELETE /v1/admin/invites/{invite_id}` las revoca. Crear otra invitación para el mismo correo sustituye a la anterior.
 
-## 4. Copias de seguridad y restauración
+## 4. Administración de usuarios
+
+Además de invitar, el administrador del servidor puede **crear las cuentas directamente** con una contraseña temporal. Como siempre, lo hace desde la app: es el cliente del administrador el que genera las claves del usuario nuevo; el servidor solo guarda material opaco y hashes.
+
+| Operación | Efecto |
+|---|---|
+| `POST /v1/admin/users` | Crea la cuenta (con `must_change_password`), su team personal y, opcionalmente, la añade a teams compartidos de los que el administrador sea admin. No abre sesión. |
+| `GET /v1/admin/users` | Lista todas las cuentas por correo: estado, clave pública y teams. Nunca devuelve claves cifradas ni hashes. |
+| `PATCH /v1/admin/users/{user_id}` | `{"disabled": true}` desactiva la cuenta y cierra todas sus sesiones al instante; `false` la reactiva. `{"is_server_admin": true|false}` da o quita la administración del servidor. |
+| `POST /v1/admin/users/{user_id}/reset` | Para quien perdió contraseña **y** clave de recuperación: claves nuevas y contraseña temporal. |
+
+Reglas:
+
+- **Contraseña temporal.** En el primer inicio de sesión la app sustituye *todo* el material de claves (`POST /v1/me/rekey`): contraseña, par de claves, clave de recuperación y claves de team. Hasta entonces la cuenta solo puede consultar `GET /v1/me`, hacer ese cambio y cerrar sesión; lo demás responde `403 password_change_required`. El administrador conoció la contraseña temporal, pero no las claves que el usuario genera después.
+- **Cuenta desactivada.** No puede iniciar sesión (`403 account_disabled`, solo si la contraseña es correcta; con una incorrecta la respuesta es el `401` de siempre) ni usar o refrescar tokens, y tampoco recuperarse con la clave de recuperación. Sus datos y pertenencias a teams no se tocan. Si además hay que retirarle el acceso criptográfico a un team, rota la clave de ese team.
+- **Nadie se modifica a sí mismo** (`409 cannot_modify_self`) y siempre queda al menos un administrador del servidor activo (`409 last_admin`).
+- **El restablecimiento destruye datos.** La clave privada anterior se pierde, así que el team personal del usuario se vacía (sus elementos pasan a marcas de borrado y se sincronizan como cualquier borrado) y recibe una clave nueva. En los teams compartidos el usuario conserva solo los que el administrador vuelva a darle con la clave envuelta de nuevo; sale del resto. Si eso dejara un team con miembros pero sin ningún admin, la operación se rechaza entera (`409 last_admin`); un team que se queda sin miembros se elimina.
+
+Las invitaciones del apartado anterior siguen funcionando igual; ambos caminos conviven.
+
+## 5. Copias de seguridad y restauración
 
 El servidor hace una copia diaria con `VACUUM INTO` en `<datos>/backups/sshpro-AAAAMMDD-HHMMSS.db` (hora UTC) y conserva las **14** más recientes. Cada fichero es una base SQLite completa y coherente, tomada en caliente.
 
@@ -107,7 +127,7 @@ Usa el **mismo pepper** que tenía el servidor cuando se hizo la copia. Tras res
 - Las sesiones posteriores a la copia dejan de valer: esos usuarios vuelven a iniciar sesión.
 - Lo escrito en el servidor después de la copia y que ningún cliente conserve se pierde.
 
-## 5. Mantenimiento automático
+## 6. Mantenimiento automático
 
 Cada hora el servidor:
 
@@ -117,18 +137,18 @@ Cada hora el servidor:
 
 Las migraciones del esquema van embebidas en el binario y se aplican solas al arrancar.
 
-## 6. Seguridad: qué hace el servidor
+## 7. Seguridad: qué hace el servidor
 
 - Nunca guarda ni registra claves de autenticación, tokens ni cuerpos de petición. Guarda `HMAC-SHA256(pepper, clave)` y `SHA-256(token)`.
 - Token de acceso de 15 minutos; token de refresco por dispositivo que rota en cada uso. Reutilizar uno ya rotado revoca ese dispositivo.
 - Límite de intentos por correo y por IP en `prelogin`, `login` y recuperación (`429` con `Retry-After`). Vive en memoria: se reinicia con el proceso.
-- `prelogin` y `login` no revelan si un correo existe.
+- `prelogin` y `login` no revelan si un correo existe, ni si una cuenta está desactivada salvo a quien presenta su contraseña correcta.
 - Los logs (JSON por stdout) solo llevan método, ruta, estado, duración e IP.
 - Quien no pertenece a un team recibe `404`, igual que si no existiera.
 
-Lo que el servidor **no** puede hacer: leer hosts, claves SSH ni nombres de team. Tampoco restablecer contraseñas: para eso está la clave de recuperación de cada usuario.
+Lo que el servidor **no** puede hacer: leer hosts, claves SSH ni nombres de team. Tampoco recuperar los datos de quien pierde su contraseña: para eso está la clave de recuperación de cada usuario. El restablecimiento por un administrador (apartado 4) devuelve el acceso a la cuenta, no a lo que estaba cifrado.
 
-## 7. Desarrollo
+## 8. Desarrollo
 
 ```sh
 gofmt -l .            # no debe imprimir nada

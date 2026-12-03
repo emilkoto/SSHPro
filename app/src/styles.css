@@ -1657,16 +1657,6 @@ textarea {
   gap: 8px;
 }
 
-.invite {
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-}
-
-.invite .copy-field {
-  justify-self: stretch;
-}
-
 .copy-field {
   display: flex;
   flex-wrap: wrap;
@@ -1814,4 +1804,197 @@ textarea {
 }
 .account__relogin .btn {
   align-self: flex-start;
+}
+
+/* ── Administración de usuarios ──────────────────────── */
+
+.tag--ok {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tag--danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.tag--other {
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--faint);
+  padding-block: 0;
+}
+
+.select {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+  outline: none;
+}
+
+.select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.select--sm {
+  height: 26px;
+  padding: 0 4px;
+  font-size: 12px;
+}
+
+.admin__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin__tabs {
+  width: 260px;
+}
+
+.admin__scroll {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.admin-table th {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-strong);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.admin-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.admin-table th:first-child,
+.admin-table td:first-child,
+.admin-table th:last-child,
+.admin-table td:last-child {
+  width: 28px;
+  padding-inline: 2px;
+}
+
+.admin-table tbody tr:hover td {
+  background: var(--bg-sunken);
+}
+
+.admin-table tr.is-disabled .admin-table__email {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+
+.admin-table__email {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.admin-table__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.admin-table__chips .tag {
+  white-space: nowrap;
+}
+
+.admin-table__date {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.admin-table__details td {
+  padding-top: 4px;
+  padding-bottom: 10px;
+  background: var(--bg-sunken);
+  font-size: 12px;
+}
+
+.admin-table__hint {
+  display: block;
+  margin-top: 3px;
+}
+
+.admin__team {
+  align-items: center;
+}
+
+.temp-password {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+}
+
+.temp-password input {
+  letter-spacing: 0.03em;
+}
+
+.grants {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  list-style: none;
+  max-height: 190px;
+  overflow-y: auto;
+}
+
+.grants__item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px;
+  align-items: center;
+  gap: 10px;
+}
+
+.grants__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reset-warning {
+  display: grid;
+  gap: 6px;
+  color: var(--danger);
+}
+
+.members__item {
+  flex-wrap: wrap;
+}
+
+.members__manage {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.members__confirm,
+.members__row-error {
+  flex-basis: 100%;
+}
+
+.members__confirm {
+  margin-top: 0;
 }

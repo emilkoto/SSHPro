@@ -156,3 +156,16 @@ export const IconSelector = (p: P) => (
     <path d="M5 6.25L8 3.5l3 2.75M5 9.75l3 2.75 3-2.75" />
   </Svg>
 );
+export const IconSettings = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.5 4.5h4M10 4.5h3.5M2.5 11.5h3.5M9.5 11.5h4" />
+    <circle cx="8.25" cy="4.5" r="1.75" />
+    <circle cx="7.75" cy="11.5" r="1.75" />
+  </Svg>
+);
+export const IconLock = (p: P) => (
+  <Svg {...p}>
+    <rect x="3.25" y="7.25" width="9.5" height="6.5" rx="1.5" />
+    <path d="M5.25 7.25v-2a2.75 2.75 0 015.5 0v2" />
+  </Svg>
+);

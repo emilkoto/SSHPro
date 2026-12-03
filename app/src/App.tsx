@@ -12,7 +12,9 @@ import {
 } from "./ipc";
 import { IconClose, IconGrid } from "./icons";
 import { AccountDialog } from "./components/AccountDialog";
+import { AdminDialog, type AdminTab } from "./components/AdminDialog";
 import { CategoryDialog } from "./components/CategoryDialog";
+import { ForcePasswordDialog } from "./components/ForcePasswordDialog";
 import { HomeView } from "./components/HomeView";
 import { HostEditor } from "./components/HostEditor";
 import { KeysDialog } from "./components/KeysDialog";
@@ -60,7 +62,9 @@ type Dialog =
   | { kind: "category"; category: Category | null; parentId: Id | null }
   | { kind: "keys" }
   | { kind: "account" }
-  | { kind: "team"; mode: "create" | "manage" }
+  | { kind: "admin"; tab: AdminTab }
+  // `teamId` ausente = el team seleccionado. `fromAdmin`: al cerrar se vuelve al panel de administración.
+  | { kind: "team"; mode: "create" | "manage"; teamId?: Id; fromAdmin?: boolean }
   | { kind: "confirm"; title: string; message: string; confirmLabel: string; run: () => Promise<void> };
 
 const TEAM_KEY = "sshpro.team";
@@ -100,8 +104,13 @@ export function App() {
   tabsRef.current = tabs;
   const activeKeyRef = useRef(activeKey);
   activeKeyRef.current = activeKey;
+  // Contraseña temporal: la app queda bloqueada hasta elegir una propia. `forcing` mantiene
+  // el diálogo hasta que se guarda la clave de recuperación (la cuenta ya no lo pide entonces).
+  const [forcing, setForcing] = useState(false);
+  const mustChangePassword = Boolean(account?.signed_in && account.must_change_password);
+  const locked = forcing || mustChangePassword;
   const dialogOpenRef = useRef(false);
-  dialogOpenRef.current = dialog !== null;
+  dialogOpenRef.current = dialog !== null || locked;
   const accountRef = useRef(account);
   accountRef.current = account;
 
@@ -136,7 +145,8 @@ export function App() {
       setSync(status);
       // La sesión puede empezar o acabar sin pasar por el diálogo de cuenta.
       const current = accountRef.current;
-      if (current && current.signed_in === (status.state === "local")) {
+      // Un error puede ser una sesión rechazada o una contraseña restablecida por el administrador.
+      if (current && (current.signed_in === (status.state === "local") || status.state === "error")) {
         backend.accountGet().then(setAccount, () => {});
       }
     };
@@ -145,6 +155,12 @@ export function App() {
       for (const s of subscriptions) s.then((unlisten) => unlisten(), () => {});
     };
   }, [reload]);
+
+  useEffect(() => {
+    if (!mustChangePassword) return;
+    setForcing(true);
+    setDialog(null);
+  }, [mustChangePassword]);
 
   const selectTeam = useCallback((id: Id) => {
     setTeamId(id);
@@ -377,6 +393,13 @@ export function App() {
   // El nombre del team solo aporta algo cuando hay más de uno.
   const teamName = team && vault.teams.length > 1 ? team.name : null;
   const signedIn = account?.signed_in ?? false;
+  const teamDialog = dialog?.kind === "team" ? dialog : null;
+  const managedTeam = teamDialog?.teamId
+    ? (vault.teams.find((t) => t.id === teamDialog.teamId) ?? null)
+    : team;
+  /** Cierra el diálogo de team; si se abrió desde administración, vuelve allí. */
+  const closeTeamDialog = () =>
+    setDialog(teamDialog?.fromAdmin ? { kind: "admin", tab: "teams" } : null);
 
   const footer = info ? `SSHPro ${info.version} · núcleo ${info.core_version}` : "SSHPro";
 
@@ -392,6 +415,7 @@ export function App() {
         account={account}
         sync={sync}
         onOpenAccount={() => setDialog({ kind: "account" })}
+        onOpenAdmin={() => setDialog({ kind: "admin", tab: "users" })}
         footer={footer}
         {...hostActions}
         onNewHost={newHost}
@@ -527,35 +551,58 @@ export function App() {
           onClose={() => setDialog(null)}
         />
       )}
-      {dialog?.kind === "account" && account && sync && (
+      {!locked && dialog?.kind === "account" && account && sync && (
         <AccountDialog
           account={account}
           sync={sync}
           onAccount={setAccount}
           onSessionChanged={reloadSession}
+          onOpenAdmin={() => setDialog({ kind: "admin", tab: "users" })}
           onClose={() => setDialog(null)}
         />
       )}
-      {dialog?.kind === "team" && dialog.mode === "create" && (
+      {dialog?.kind === "admin" && account?.signed_in && account.is_server_admin && (
+        <AdminDialog
+          account={account}
+          teams={vault.teams}
+          initialTab={dialog.tab}
+          onNewTeam={() => setDialog({ kind: "team", mode: "create", fromAdmin: true })}
+          onManageTeam={(id) => setDialog({ kind: "team", mode: "manage", teamId: id, fromAdmin: true })}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {teamDialog?.mode === "create" && (
         <TeamCreateDialog
           signedIn={signedIn}
           onOpenAccount={() => setDialog({ kind: "account" })}
           onCreated={(created) => {
-            selectTeam(created.id);
-            setDialog(null);
+            if (!teamDialog.fromAdmin) selectTeam(created.id);
+            closeTeamDialog();
             void reload();
           }}
-          onClose={() => setDialog(null)}
+          onClose={closeTeamDialog}
         />
       )}
-      {dialog?.kind === "team" && dialog.mode === "manage" && team && (
+      {teamDialog?.mode === "manage" && managedTeam && (
         <TeamManageDialog
-          team={team}
+          key={managedTeam.id}
+          team={managedTeam}
           signedIn={signedIn}
           ownEmail={account?.email ?? null}
           onOpenAccount={() => setDialog({ kind: "account" })}
           onRenamed={() => void reload()}
-          onClose={() => setDialog(null)}
+          onDeleted={() => {
+            closeTeamDialog();
+            void reload();
+          }}
+          onClose={closeTeamDialog}
+        />
+      )}
+      {locked && (
+        <ForcePasswordDialog
+          email={account?.email ?? null}
+          onRefresh={reloadSession}
+          onDone={() => setForcing(false)}
         />
       )}
       {dialog?.kind === "confirm" && (

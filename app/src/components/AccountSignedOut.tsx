@@ -10,20 +10,20 @@ type Props = {
   onAccount: (account: AccountState) => void;
   /** Sesión iniciada en una cuenta existente. */
   onSignedIn: (account: AccountState) => void;
-  /** Cuenta recién creada: hay que mostrar la clave de recuperación una sola vez. */
+  /** Primer administrador recién creado: hay que mostrar la clave de recuperación una sola vez. */
   onRegistered: (recoveryKey: string) => void;
   onClose: () => void;
 };
 
 type Mode = "login" | "register";
-type Errors = { email?: string; password?: string; repeat?: string };
+type Errors = { email?: string; password?: string; repeat?: string; code?: string };
 
 export function AccountSignedOut({ account, onAccount, onSignedIn, onRegistered, onClose }: Props) {
   const [mode, setMode] = useState<Mode>("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
-  const [invite, setInvite] = useState("");
+  const [code, setCode] = useState("");
   const [errors, setErrors] = useState<Errors>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -49,6 +49,7 @@ export function AccountSignedOut({ account, onAccount, onSignedIn, onRegistered,
     if (register && !found.password && repeat !== password) {
       found.repeat = "Las contraseñas no coinciden.";
     }
+    if (register && !code.trim()) found.code = "Escribe el código de arranque del servidor.";
     setErrors(found);
     if (Object.keys(found).length > 0) return;
 
@@ -60,7 +61,8 @@ export function AccountSignedOut({ account, onAccount, onSignedIn, onRegistered,
     setServerError(null);
     try {
       if (register) {
-        const { recovery_key } = await backend.accountRegister(email.trim(), secret, invite.trim());
+        const { recovery_key } = await backend.accountRegister(email.trim(), secret, code.trim());
+        setCode("");
         onRegistered(recovery_key);
       } else {
         onSignedIn(await backend.accountLogin(email.trim(), secret));
@@ -99,10 +101,10 @@ export function AccountSignedOut({ account, onAccount, onSignedIn, onRegistered,
           >
             {busy
               ? register
-                ? "Creando cuenta…"
+                ? "Creando administrador…"
                 : "Iniciando sesión…"
               : register
-                ? "Crear cuenta"
+                ? "Crear primer administrador"
                 : "Iniciar sesión"}
           </button>
         </>
@@ -120,7 +122,7 @@ export function AccountSignedOut({ account, onAccount, onSignedIn, onRegistered,
           {(
             [
               ["login", "Iniciar sesión"],
-              ["register", "Crear cuenta"],
+              ["register", "Configurar servidor nuevo"],
             ] as const
           ).map(([value, label]) => (
             <button
@@ -138,6 +140,18 @@ export function AccountSignedOut({ account, onAccount, onSignedIn, onRegistered,
         </div>
 
         <form id="account-form" className="form" onSubmit={submit} noValidate>
+          {register ? (
+            <p className="alert alert--warn">
+              <strong>Solo para estrenar un servidor.</strong> Aquí se crea su primer
+              administrador, con el código de arranque. Si tu servidor ya funciona, la cuenta te
+              la da tu administrador: usa «Iniciar sesión».
+            </p>
+          ) : (
+            <p className="muted field__hint">
+              La cuenta te la da el administrador de tu servidor, con una contraseña temporal que
+              cambiarás la primera vez que entres.
+            </p>
+          )}
           <label className="field">
             <span className="field__label">Correo</span>
             <input
@@ -187,18 +201,20 @@ export function AccountSignedOut({ account, onAccount, onSignedIn, onRegistered,
           {register && (
             <label className="field">
               <span className="field__label">
-                Código de invitación{" "}
-                <span className="muted">— te lo da el administrador del servidor</span>
+                Código de arranque del servidor{" "}
+                <span className="muted">— lo muestra el servidor al instalarlo</span>
               </span>
               <input
-                value={invite}
-                onChange={(e) => setInvite(e.target.value)}
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                aria-invalid={Boolean(errors.code)}
                 autoComplete="off"
                 autoCapitalize="off"
                 spellCheck={false}
                 className="mono"
                 disabled={busy}
               />
+              {errors.code && <span className="form-error">{errors.code}</span>}
             </label>
           )}
           <p className="muted field__hint">

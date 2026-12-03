@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sshpro_core::model::{
-    AuthMethod, CategoryInput, EndpointInput, Host, HostInput, Role, SyncState,
+    AuthMethod, CategoryInput, EndpointInput, Host, HostInput, Role, SyncState, TeamGrant,
 };
 use sshpro_core::secrets::{MemoryStore, Secret, SecretStore};
 use sshpro_core::store::Store;
@@ -467,4 +467,186 @@ async fn account_sync_and_team_sharing_against_the_real_backend() {
             "el servidor guarda en claro: {secret}"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_administrator_manages_users_and_teams() {
+    const TEMP: &str = "temporal-1234567";
+    const TEMP2: &str = "temporal-7654321";
+    const OWN: &str = "la contraseña de bruno";
+
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let ana = Device::new(&server, "Ana").await;
+    ana.engine
+        .register("ana@example.com", PASSWORD, BOOTSTRAP)
+        .await
+        .unwrap();
+    ana.sync().await;
+    let team = ana.engine.create_team("Ops").await.unwrap();
+    ana.save(None, Some(team.id), "ops-db", AuthMethod::Password);
+    ana.sync().await;
+    let grant = |role| TeamGrant {
+        team_id: team.id,
+        role,
+    };
+
+    // --- Create a user with a temporary password, already in the team ---
+    let created = ana
+        .engine
+        .admin_create_user("Bruno@Example.com", TEMP, false, &[grant(Role::Member)])
+        .await
+        .unwrap();
+    assert!(created.must_change_password && !created.disabled && !created.is_server_admin);
+    assert_eq!(created.team_ids, [team.id]);
+    let duplicate = ana
+        .engine
+        .admin_create_user("bruno@example.com", TEMP, false, &[])
+        .await;
+    assert_eq!(
+        duplicate.unwrap_err().to_string(),
+        "Ya existe una cuenta con ese correo"
+    );
+
+    // --- First sign-in: blocked until he chooses his own password ---
+    let bruno = Device::new(&server, "Bruno").await;
+    let state = bruno.engine.login("bruno@example.com", TEMP).await.unwrap();
+    assert!(state.signed_in && state.must_change_password);
+    assert!(bruno.engine.sync_once().await.is_err());
+    assert!(bruno.engine.admin_users().await.is_err());
+
+    let wrong = bruno.engine.set_password("no-es-la-temporal", OWN).await;
+    assert_eq!(
+        wrong.unwrap_err().to_string(),
+        "La contraseña temporal no es correcta"
+    );
+    let recovery = bruno.engine.set_password(TEMP, OWN).await.unwrap();
+    assert_eq!(recovery.split('-').count(), 13);
+    let state = bruno.engine.account_state();
+    assert!(!state.must_change_password);
+    // The key pair the administrator generated has been replaced.
+    assert_ne!(state.key_fingerprint, Some(created.key_fingerprint.clone()));
+    bruno.sync().await;
+    assert_eq!(bruno.host_names(), ["ops-db"]);
+    bruno.save(None, None, "privado-de-bruno", AuthMethod::Password);
+    bruno.sync().await;
+
+    // The new password works on another computer. (Sign-in attempts are
+    // rate-limited per account, so this test keeps them few.)
+    let other = Device::new(&server, "Bruno 2").await;
+    other.engine.login("bruno@example.com", OWN).await.unwrap();
+    other.sync().await;
+    assert_eq!(other.host_names(), ["ops-db", "privado-de-bruno"]);
+
+    let users = ana.engine.admin_users().await.unwrap();
+    assert_eq!(users.len(), 2);
+    let listed = users.iter().find(|u| u.user_id == created.user_id).unwrap();
+    assert!(!listed.must_change_password);
+    assert_eq!(Some(listed.key_fingerprint.clone()), state.key_fingerprint);
+    // Non-admins cannot administer.
+    assert!(bruno.engine.admin_users().await.is_err());
+    assert!(bruno
+        .engine
+        .admin_create_user("x@example.com", TEMP, false, &[])
+        .await
+        .is_err());
+
+    // --- Roles ---
+    ana.engine
+        .set_role(team.id, created.user_id, Role::Readonly)
+        .await
+        .unwrap();
+    bruno.sync().await;
+    let shared = bruno
+        .store
+        .vault()
+        .hosts
+        .into_iter()
+        .find(|h| h.name == "ops-db")
+        .unwrap();
+    let denied = bruno.store.delete_host(shared.id);
+    assert!(matches!(denied, Err(CoreError::ReadOnly)), "{denied:?}");
+    ana.engine
+        .set_role(team.id, created.user_id, Role::Member)
+        .await
+        .unwrap();
+    bruno.sync().await;
+    bruno.save(None, Some(team.id), "ops-web", AuthMethod::Password);
+    bruno.sync().await;
+
+    // --- Removing a member rotates the team key ---
+    ana.engine
+        .remove_member(team.id, created.user_id)
+        .await
+        .unwrap();
+    let mut ops: Vec<String> = ana
+        .store
+        .vault()
+        .hosts
+        .into_iter()
+        .filter(|h| h.team_id == team.id)
+        .map(|h| h.name)
+        .collect();
+    ops.sort();
+    assert_eq!(
+        ops,
+        ["ops-db", "ops-web"],
+        "nada se pierde al rotar la clave"
+    );
+    assert_eq!(ana.engine.members(team.id).await.unwrap().len(), 1);
+    ana.save(None, Some(team.id), "ops-nuevo", AuthMethod::Password);
+    ana.sync().await;
+    bruno.sync().await;
+    assert_eq!(bruno.host_names(), ["privado-de-bruno"]);
+    assert!(bruno.store.vault().teams.iter().all(|t| t.personal));
+
+    // --- Disabling an account ---
+    assert!(ana
+        .engine
+        .admin_update_user(ana.store.identity().unwrap().user_id, Some(true), None)
+        .await
+        .is_err());
+    let off = ana
+        .engine
+        .admin_update_user(created.user_id, Some(true), None)
+        .await
+        .unwrap();
+    assert!(off.disabled);
+    assert!(bruno.engine.sync_once().await.is_err());
+    let refused = other.engine.login("bruno@example.com", OWN).await;
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "Esta cuenta está desactivada; habla con tu administrador"
+    );
+    ana.engine
+        .admin_update_user(created.user_id, Some(false), None)
+        .await
+        .unwrap();
+    bruno.engine.login("bruno@example.com", OWN).await.unwrap();
+    bruno.sync().await;
+    assert_eq!(bruno.host_names(), ["privado-de-bruno"]);
+
+    // --- Forgotten password: reset by the administrator ---
+    ana.engine
+        .admin_reset_user(created.user_id, TEMP2, &[grant(Role::Member)])
+        .await
+        .unwrap();
+    assert!(bruno.engine.sync_once().await.is_err());
+    let state = bruno
+        .engine
+        .login("bruno@example.com", TEMP2)
+        .await
+        .unwrap();
+    assert!(state.must_change_password);
+    bruno.engine.set_password(TEMP2, OWN).await.unwrap();
+    bruno.sync().await;
+    // His personal data is gone (nobody had the key); the team is back.
+    assert_eq!(bruno.host_names(), ["ops-db", "ops-nuevo", "ops-web"]);
+
+    // --- Deleting a team ---
+    ana.engine.delete_team(team.id).await.unwrap();
+    assert!(ana.store.vault().teams.iter().all(|t| t.personal));
+    bruno.sync().await;
+    assert!(bruno.host_names().is_empty());
 }

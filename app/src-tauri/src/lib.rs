@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use sshpro_core::model::{
-    AccountState, Category, CategoryInput, Host, HostInput, Member, Role, SshKey, SyncStatus, Team,
-    Vault,
+    AccountState, AdminUser, Category, CategoryInput, Host, HostInput, Member, Role, SshKey,
+    SyncStatus, Team, TeamGrant, Vault,
 };
 use sshpro_core::remote::Invite;
 use sshpro_core::secrets::{KeychainStore, Secret, SecretStore};
@@ -316,6 +316,102 @@ async fn invite_create(state: State<'_, AppState>, email: String) -> CommandResu
     state.sync.create_invite(&email).await.map_err(message)
 }
 
+#[tauri::command(rename_all = "snake_case")]
+async fn account_set_password(
+    state: State<'_, AppState>,
+    current_password: String,
+    new_password: String,
+) -> CommandResult<Registered> {
+    let recovery = state
+        .sync
+        .set_password(&current_password, &new_password)
+        .await
+        .map_err(message)?;
+    Ok(Registered {
+        recovery_key: recovery.to_string(),
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn admin_users(state: State<'_, AppState>) -> CommandResult<Vec<AdminUser>> {
+    state.sync.admin_users().await.map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn admin_user_create(
+    state: State<'_, AppState>,
+    email: String,
+    password: String,
+    is_server_admin: bool,
+    teams: Vec<TeamGrant>,
+) -> CommandResult<AdminUser> {
+    state
+        .sync
+        .admin_create_user(&email, &password, is_server_admin, &teams)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn admin_user_update(
+    state: State<'_, AppState>,
+    user_id: Uuid,
+    disabled: Option<bool>,
+    is_server_admin: Option<bool>,
+) -> CommandResult<AdminUser> {
+    state
+        .sync
+        .admin_update_user(user_id, disabled, is_server_admin)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn admin_user_reset(
+    state: State<'_, AppState>,
+    user_id: Uuid,
+    password: String,
+    teams: Vec<TeamGrant>,
+) -> CommandResult<AdminUser> {
+    state
+        .sync
+        .admin_reset_user(user_id, &password, &teams)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn team_remove_member(
+    state: State<'_, AppState>,
+    team_id: Uuid,
+    user_id: Uuid,
+) -> CommandResult<()> {
+    state
+        .sync
+        .remove_member(team_id, user_id)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn team_set_role(
+    state: State<'_, AppState>,
+    team_id: Uuid,
+    user_id: Uuid,
+    role: Role,
+) -> CommandResult<Member> {
+    state
+        .sync
+        .set_role(team_id, user_id, role)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn team_delete(state: State<'_, AppState>, id: Uuid) -> CommandResult<()> {
+    state.sync.delete_team(id).await.map_err(message)
+}
+
 /// Name shown in the account's device list.
 fn device_name() -> String {
     let from_env = std::env::var("COMPUTERNAME")
@@ -417,6 +513,14 @@ pub fn run() {
             team_members,
             team_add_member,
             invite_create,
+            account_set_password,
+            admin_users,
+            admin_user_create,
+            admin_user_update,
+            admin_user_reset,
+            team_remove_member,
+            team_set_role,
+            team_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SSHPro");

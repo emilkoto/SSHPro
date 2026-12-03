@@ -1,5 +1,6 @@
 import type {
   AccountState,
+  AdminUser,
   AppInfo,
   Category,
   CategoryInput,
@@ -16,6 +17,7 @@ import type {
   SshKey,
   SyncStatus,
   Team,
+  TeamGrant,
   Vault,
 } from "./types";
 
@@ -53,11 +55,14 @@ export interface Backend {
   accountGet(): Promise<AccountState>;
   serversSet(servers: string[]): Promise<AccountState>;
   serverCheck(url: string): Promise<ServerInfo>;
-  /** La clave de recuperación se muestra una sola vez. */
+  /** Solo para el primer administrador: `inviteToken` es el código de arranque del servidor. La clave de recuperación se muestra una sola vez. */
   accountRegister(email: string, password: string, inviteToken: string): Promise<RegisterResult>;
   accountLogin(email: string, password: string): Promise<AccountState>;
   /** Con cambios sin subir falla salvo `force`. Borra los datos locales de la cuenta. */
   accountLogout(force: boolean): Promise<void>;
+
+  /** Primer inicio de sesión con contraseña temporal: la cambia y regenera la clave personal. */
+  accountSetPassword(currentPassword: string, newPassword: string): Promise<RegisterResult>;
 
   syncStatus(): Promise<SyncStatus>;
   /** Lanza un ciclo; el resultado llega por `onSyncStatus`. */
@@ -67,7 +72,30 @@ export interface Backend {
   teamRename(id: Id, name: string): Promise<Team>;
   teamMembers(teamId: Id): Promise<Member[]>;
   teamAddMember(teamId: Id, email: string, role: Role): Promise<Member>;
+  /** Rota la clave del team y recifra sus elementos: puede tardar. */
+  teamRemoveMember(teamId: Id, userId: Id): Promise<void>;
+  teamSetRole(teamId: Id, userId: Id, role: Role): Promise<Member>;
+  /** Solo `admin`; no aplica al personal. */
+  teamDelete(id: Id): Promise<void>;
+  /** Ya no se usa en la interfaz (los usuarios los da de alta un administrador). */
   inviteCreate(email: string): Promise<Invite>;
+
+  adminUsers(): Promise<AdminUser[]>;
+  /** `password` es temporal; `teams` solo admite teams donde quien llama es `admin`. */
+  adminUserCreate(
+    email: string,
+    password: string,
+    isServerAdmin: boolean,
+    teams: TeamGrant[],
+  ): Promise<AdminUser>;
+  /** `null` = no cambiar. No se puede aplicar a uno mismo. */
+  adminUserUpdate(
+    userId: Id,
+    disabled: boolean | null,
+    isServerAdmin: boolean | null,
+  ): Promise<AdminUser>;
+  /** El usuario pierde su team personal y sale de todos los teams salvo los de `teams`. */
+  adminUserReset(userId: Id, password: string, teams: TeamGrant[]): Promise<AdminUser>;
 
   /** Evento global `sync_status`: cada cambio de estado de la sincronización. */
   onSyncStatus(cb: (status: SyncStatus) => void): Promise<Unlisten>;

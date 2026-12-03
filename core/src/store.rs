@@ -115,6 +115,19 @@ pub struct AccountInfo {
     pub email: String,
     pub is_server_admin: bool,
     pub device_id: Uuid,
+    /// Set by an administrator: the password is temporary.
+    #[serde(default)]
+    pub must_change_password: bool,
+}
+
+/// Everything a team-key rotation uploads (`docs/sync.md` §9).
+pub struct Rotation {
+    pub base_seq: i64,
+    pub new_key_version: u32,
+    /// The new key wrapped for each remaining member.
+    pub wrapped_keys: Vec<(Uuid, Vec<u8>)>,
+    /// Every live item, encrypted under the new key.
+    pub items: Vec<(Uuid, Vec<u8>)>,
 }
 
 /// What sign-up needs from the local identity.
@@ -138,6 +151,7 @@ struct TeamState {
     personal: bool,
     role: Role,
     key_version: u32,
+    wrapped: Vec<u8>,
     /// `None` if the wrapped key could not be opened.
     key: Option<TeamKey>,
     name: String,
@@ -677,6 +691,79 @@ impl Store {
         Ok((key.version(), key.wrap_for(team_id.as_bytes(), public_key)?))
     }
 
+    /// Every team key wrapped for a new public key of this same user.
+    pub fn rewrap_all(&self, public_key: &[u8; 32]) -> Result<Vec<(Uuid, u32, Vec<u8>)>> {
+        let inner = self.lock();
+        inner
+            .teams
+            .iter()
+            .map(|team| {
+                let key = team.key.as_ref().ok_or_else(no_team_key)?;
+                Ok((
+                    team.id,
+                    key.version(),
+                    key.wrap_for(team.id.as_bytes(), public_key)?,
+                ))
+            })
+            .collect()
+    }
+
+    /// Prepares a key rotation: a new team key wrapped for `members` and
+    /// every item re-encrypted with it. Nothing changes locally; the new
+    /// state arrives from the server once it accepts the rotation.
+    pub fn rotation(&self, team_id: Uuid, members: &[(Uuid, [u8; 32])]) -> Result<Rotation> {
+        let inner = self.lock();
+        let team = inner.team(team_id)?;
+        if team.personal {
+            return Err(CoreError::Invalid(
+                "Eso no se puede hacer en el team personal".into(),
+            ));
+        }
+        let old = team.key.as_ref().ok_or_else(no_team_key)?;
+        let pending: i64 = inner.db.query_row(
+            "SELECT COUNT(*) FROM items WHERE team_id = ?1 AND dirty = 1",
+            params![team_id.to_string()],
+            |row| row.get(0),
+        )?;
+        if pending > 0 {
+            return Err(CoreError::Invalid(
+                "Hay cambios de este team sin sincronizar; espera a que se suban".into(),
+            ));
+        }
+        let base_seq: i64 = inner.db.query_row(
+            "SELECT cursor FROM teams WHERE id = ?1",
+            params![team_id.to_string()],
+            |row| row.get(0),
+        )?;
+
+        let new = TeamKey::generate(old.version() + 1)?;
+        let mut wrapped_keys = Vec::new();
+        for (user_id, public_key) in members {
+            wrapped_keys.push((*user_id, new.wrap_for(team_id.as_bytes(), public_key)?));
+        }
+        let mut items = Vec::new();
+        let mut stmt = inner
+            .db
+            .prepare("SELECT id, blob FROM items WHERE team_id = ?1 AND deleted = 0")?;
+        let mut rows = stmt.query(params![team_id.to_string()])?;
+        while let Some(row) = rows.next()? {
+            let id = parse_id(&row.get::<_, String>(0)?)?;
+            let blob: Vec<u8> = row.get(1)?;
+            // An item we cannot read would be lost by the rotation.
+            let plain = old.decrypt_item(team_id.as_bytes(), id.as_bytes(), &blob)?;
+            items.push((
+                id,
+                new.encrypt_item(team_id.as_bytes(), id.as_bytes(), &plain)?,
+            ));
+        }
+        Ok(Rotation {
+            base_seq,
+            new_key_version: new.version(),
+            wrapped_keys,
+            items,
+        })
+    }
+
     // ----- account -------------------------------------------------------
 
     pub fn account(&self) -> Option<AccountInfo> {
@@ -734,6 +821,7 @@ impl Store {
             email: account.email.clone(),
             is_server_admin: account.is_server_admin,
             device_id,
+            must_change_password: account.must_change_password,
         };
 
         if inner.user_id != account.user_id {
@@ -777,6 +865,13 @@ impl Store {
             }
             inner.account = Some(info);
         } else {
+            // Same user, but the key pair may be new (first sign-in after an
+            // administrator created or reset the account, or a re-key done
+            // on another device). The in-memory team keys still come from
+            // the old pair, which lets pending changes be re-encrypted.
+            let sealed = keypair.seal(&inner.device_key, account.user_id.as_bytes())?;
+            inner.set_meta("keypair", &sealed)?;
+            inner.keypair = keypair;
             inner.set_meta("account", &serde_json::to_vec(&info)?)?;
             inner.account = Some(info);
             inner.sync_memberships(&account.teams)?;
@@ -800,6 +895,7 @@ impl Store {
                 email: account.email.clone(),
                 is_server_admin: account.is_server_admin,
                 device_id: info.device_id,
+                must_change_password: account.must_change_password,
             };
             if updated != info {
                 inner.set_meta("account", &serde_json::to_vec(&updated)?)?;
@@ -1409,7 +1505,13 @@ impl Inner {
         for m in memberships {
             let role = Role::parse(&m.role).unwrap_or(Role::Readonly);
             match self.teams.iter().find(|t| t.id == m.team_id) {
-                Some(t) if t.key_version == m.key_version && t.role == role => continue,
+                Some(t)
+                    if t.key_version == m.key_version
+                        && t.role == role
+                        && t.wrapped == m.wrapped_key =>
+                {
+                    continue
+                }
                 Some(t) if t.key_version != m.key_version => {
                     if let Some(key) = &t.key {
                         let mut stmt = tx.prepare(
@@ -1496,6 +1598,7 @@ impl Inner {
                 role: Role::parse(&role).unwrap_or(Role::Readonly),
                 key_version,
                 key: TeamKey::unwrap(&self.keypair, id.as_bytes(), key_version, &wrapped).ok(),
+                wrapped,
                 name: if personal {
                     PERSONAL_NAME
                 } else {

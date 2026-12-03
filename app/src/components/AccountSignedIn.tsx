@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import { backend, errorMessage, type AccountState, type SyncStatus } from "../ipc";
 import { relativeTime } from "../account";
-import { IconRefresh, IconUser } from "../icons";
-import { InviteForm } from "./InviteForm";
+import { IconRefresh, IconSettings, IconUser } from "../icons";
 import { Modal } from "./Modal";
 import { SyncIndicator } from "./SyncIndicator";
 
@@ -11,10 +10,11 @@ type Props = {
   sync: SyncStatus;
   /** La sesión se cerró: hay que volver a pedir cuenta y bóveda. */
   onSignedOut: () => Promise<void> | void;
+  onOpenAdmin: () => void;
   onClose: () => void;
 };
 
-export function AccountSignedIn({ account, sync, onSignedOut, onClose }: Props) {
+export function AccountSignedIn({ account, sync, onSignedOut, onOpenAdmin, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
   /** El cierre falló por cambios sin subir: mensaje del núcleo y cuántos son. */
@@ -172,7 +172,19 @@ export function AccountSignedIn({ account, sync, onSignedOut, onClose }: Props) 
           </dl>
         </section>
 
-        {account.is_server_admin && <InviteForm />}
+        {account.is_server_admin && (
+          <section className="account__section">
+            <h3>Administración del servidor</h3>
+            <div className="account__sync">
+              <span className="muted">
+                Da de alta usuarios con una contraseña temporal y asígnalos a tus teams.
+              </span>
+              <button type="button" className="btn btn--sm" onClick={onOpenAdmin}>
+                <IconSettings /> Usuarios y teams…
+              </button>
+            </div>
+          </section>
+        )}
 
         {blocked ? (
           <div className="alert alert--danger account__blocked" role="alert">

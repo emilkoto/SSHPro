@@ -84,6 +84,11 @@ type User struct {
 	PublicKey             []byte
 	EncPrivateKey         []byte
 	EncPrivateKeyRecovery []byte
+	// Disabled accounts cannot sign in and hold no sessions.
+	Disabled bool
+	// MustChangePassword is set while the key material is the one a server
+	// admin generated; the user's client replaces it on first login (Rekey).
+	MustChangePassword bool
 }
 
 // NewDevice describes a device session to create. Hashes are SHA-256 of the
@@ -107,9 +112,10 @@ type Device struct {
 
 // Session is the result of resolving an access token.
 type Session struct {
-	DeviceID      string
-	UserID        string
-	IsServerAdmin bool
+	DeviceID           string
+	UserID             string
+	IsServerAdmin      bool
+	MustChangePassword bool
 }
 
 // RefreshParams rotates a refresh token.
@@ -143,6 +149,95 @@ type PasswordParams struct {
 	KeepDeviceID string
 	// NewDevice, when set, is created after revoking (recovery flow).
 	NewDevice *NewDevice
+}
+
+// KeyMaterial is everything a client derives for an account: the hashed
+// credentials and the opaque key envelopes.
+type KeyMaterial struct {
+	AuthHash              []byte
+	RecoveryAuthHash      []byte
+	KDF                   KDF
+	PublicKey             []byte
+	EncPrivateKey         []byte
+	EncPrivateKeyRecovery []byte
+}
+
+// TeamGrant is a shared-team membership handed to a user by a server admin,
+// with the team key already wrapped for that user.
+type TeamGrant struct {
+	TeamID     string
+	Role       string
+	KeyVersion int64
+	WrappedKey []byte
+}
+
+// TeamKey is a team key wrapped for the user that owns the request.
+type TeamKey struct {
+	TeamID     string
+	KeyVersion int64
+	WrappedKey []byte
+}
+
+// UserTeam is one membership of a user as server admins see it (no key).
+type UserTeam struct {
+	TeamID     string
+	Personal   bool
+	Role       string
+	KeyVersion int64
+}
+
+// AdminUser is an account as server admins see it.
+type AdminUser struct {
+	ID                 string
+	Email              string
+	IsServerAdmin      bool
+	Disabled           bool
+	MustChangePassword bool
+	CreatedAt          time.Time
+	PublicKey          []byte
+	// Teams holds every membership, personal team first.
+	Teams []UserTeam
+}
+
+// CreateUserParams creates an account on behalf of a server admin. The user
+// starts with MustChangePassword set and without any session.
+type CreateUserParams struct {
+	// ActorID must be an admin of every team in Teams.
+	ActorID        string
+	User           User
+	PersonalTeamID string
+	WrappedKey     []byte
+	Teams          []TeamGrant
+}
+
+// UserPatch changes account flags; nil fields are left alone.
+type UserPatch struct {
+	Disabled      *bool
+	IsServerAdmin *bool
+}
+
+// ResetUserParams replaces an account's key material on behalf of a server
+// admin (the user lost both password and recovery key).
+type ResetUserParams struct {
+	ActorID string
+	UserID  string
+	Keys    KeyMaterial
+	// PersonalKeyVersion must be the personal team's key version plus one.
+	PersonalKeyVersion int64
+	PersonalWrappedKey []byte
+	// Teams are the shared memberships the user keeps or gains; every other
+	// shared membership is removed.
+	Teams []TeamGrant
+}
+
+// RekeyParams replaces all of a user's key material from their own client.
+type RekeyParams struct {
+	UserID string
+	Keys   KeyMaterial
+	// WrappedKeys must cover exactly the user's memberships, once each.
+	WrappedKeys []TeamKey
+	// KeepDeviceID survives the revocation of the user's sessions.
+	KeepDeviceID string
 }
 
 // Invite is a pending registration invite.
@@ -262,6 +357,14 @@ type Store interface {
 	UserByEmail(ctx context.Context, email string) (*User, error)
 	UserByID(ctx context.Context, id string) (*User, error)
 	SetPassword(ctx context.Context, p PasswordParams) error
+	Rekey(ctx context.Context, p RekeyParams) error
+
+	// User administration. The caller has already established that the actor
+	// is a server admin; team checks happen inside the transaction.
+	CreateUser(ctx context.Context, p CreateUserParams) (*AdminUser, error)
+	ListUsers(ctx context.Context) ([]AdminUser, error)
+	UpdateUser(ctx context.Context, actorID, userID string, patch UserPatch) (*AdminUser, error)
+	ResetUser(ctx context.Context, p ResetUserParams) (*AdminUser, error)
 
 	// Sessions.
 	CreateDevice(ctx context.Context, userID string, d NewDevice) error

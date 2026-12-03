@@ -13,6 +13,12 @@ info:
     Team routes return 404, not 403, to callers who are not members of the
     team, so team ids cannot be probed; 403 means "member without the
     required role".
+
+    Accounts created or reset by a server admin start with a temporary
+    password (`Account.must_change_password`). Until the user's client has
+    replaced the key material with `POST /v1/me/rekey`, every authenticated
+    operation except `GET /v1/me`, `POST /v1/me/rekey` and
+    `POST /v1/auth/logout` returns 403 `password_change_required`.
 servers:
   - url: https://sshpro.example.internal
 security:
@@ -105,6 +111,9 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Session" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: The auth key is right but the account is disabled (`account_disabled`). A wrong key gets the usual 401.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "429": { $ref: "#/components/responses/RateLimited" }
 
   /v1/auth/refresh:
@@ -112,7 +121,7 @@ paths:
       tags: [auth]
       operationId: refreshSession
       security: []
-      description: Rotates the refresh token. Reusing an old refresh token revokes the device.
+      description: Rotates the refresh token. Reusing an old refresh token revokes the device. Disabled accounts get 401.
       requestBody:
         required: true
         content:
@@ -143,7 +152,7 @@ paths:
       tags: [auth]
       operationId: recoverAccount
       security: []
-      description: Sets a new password using the recovery key. Revokes all devices.
+      description: Sets a new password using the recovery key. Revokes all devices. With the right recovery key, a disabled account gets 403 `account_disabled`.
       requestBody:
         required: true
         content:
@@ -163,7 +172,7 @@ paths:
       tags: [auth]
       operationId: recoverStart
       security: []
-      description: Returns the recovery-encrypted private key after proving knowledge of the recovery key.
+      description: Returns the recovery-encrypted private key after proving knowledge of the recovery key. With the right recovery key, a disabled account gets 403 `account_disabled`.
       requestBody:
         required: true
         content:
@@ -221,6 +230,36 @@ paths:
       responses:
         "204": { description: Password changed }
         "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /v1/me/rekey:
+    post:
+      tags: [account]
+      operationId: rekey
+      description: |
+        Replaces all of the caller's key material: auth key, KDF params, key
+        pair, both private key envelopes, recovery verifier and every team key
+        wrapped for the caller. Atomic. Clears `must_change_password` and revokes
+        the caller's other devices; the current one stays signed in. This is how
+        a temporary password ends, but any account may call it.
+
+        `wrapped_keys` must cover exactly the caller's memberships (personal
+        team included), once each (409 `wrapped_keys_mismatch`), each with the
+        team's current key version (409 `key_version_mismatch`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RekeyRequest" }
+      responses:
+        "200":
+          description: Key material replaced
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "401":
+          description: Missing or invalid token, or wrong `current_auth_key` (`invalid_credentials`)
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409": { $ref: "#/components/responses/Conflict" }
 
   /v1/me/devices:
     get:
@@ -518,6 +557,125 @@ paths:
         "204": { description: Invite revoked }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /v1/admin/users:
+    get:
+      tags: [admin]
+      operationId: listUsers
+      description: Server admin only. Every account, ordered by email.
+      responses:
+        "200":
+          description: Users
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AdminUser" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [admin]
+      operationId: createUser
+      description: |
+        Server admin only. Creates an account with a temporary password, its
+        personal team and the listed shared memberships, atomically. The admin's
+        client generates all the key material; the user's client replaces it on
+        first login (`POST /v1/me/rekey`). No session is created.
+
+        For every entry of `teams` the caller must be an admin of that team
+        (403 `admin_required`; 404 if the caller is not a member or the team does
+        not exist), the team must not be personal (403 `personal_team`) and
+        `key_version` must be the team's current one (409 `key_version_mismatch`).
+        Other conflicts: `email_taken`, `id_taken`. A pending invite for the same
+        email is dropped.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateUserRequest" }
+      responses:
+        "201":
+          description: User created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUser" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/admin/users/{user_id}:
+    parameters:
+      - { name: user_id, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    patch:
+      tags: [admin]
+      operationId: updateUser
+      description: |
+        Server admin only. Disables or re-enables an account, or changes its
+        server-admin flag. Disabling revokes all of the user's devices at once;
+        a disabled account cannot sign in (403 `account_disabled` with the right
+        auth key) nor use or refresh tokens (401). Re-enabling only clears the flag.
+
+        Nobody can modify their own account here (409 `cannot_modify_self`), and
+        at least one enabled server admin must remain (409 `last_admin`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                disabled: { type: boolean }
+                is_server_admin: { type: boolean }
+      responses:
+        "200":
+          description: User updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUser" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /v1/admin/users/{user_id}/reset:
+    parameters:
+      - { name: user_id, in: path, required: true, schema: { $ref: "#/components/schemas/Id" } }
+    post:
+      tags: [admin]
+      operationId: resetUser
+      description: |
+        Server admin only, atomic; not on yourself (409 `cannot_modify_self`).
+        For a user who lost both password and recovery key: replaces the
+        credentials and key material with ones generated by the admin's client,
+        sets `must_change_password` and revokes all of the user's devices.
+
+        Personal team: `personal_team.key_version` must be the current version
+        plus one (409 `key_version_mismatch`). The new wrapped key is stored and
+        every non-deleted item becomes a tombstone exactly as a pushed deletion
+        would (rev+1, new seq, empty blob), so other clients converge through
+        the change log.
+
+        Shared teams: every membership of the user that is not listed in `teams`
+        is removed; listed teams are checked as in `createUser` and the
+        membership is created or updated with the new wrapped key and role. If a
+        removal would leave a team that still has members without any admin,
+        the request fails with 409 `last_admin` and nothing changes. A team left
+        without members is deleted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResetUserRequest" }
+      responses:
+        "200":
+          description: User reset
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUser" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
 components:
   securitySchemes:
     bearer:
@@ -635,6 +793,137 @@ components:
         enc_private_key: { $ref: "#/components/schemas/Bytes" }
         device_name: { type: string, maxLength: 100 }
 
+    TeamGrant:
+      type: object
+      description: A shared-team membership handed out by a server admin who is an admin of that team.
+      required: [team_id, role, key_version, wrapped_key]
+      properties:
+        team_id: { $ref: "#/components/schemas/Id" }
+        role: { $ref: "#/components/schemas/Role" }
+        key_version: { type: integer, minimum: 1, description: Must be the team's current key version }
+        wrapped_key:
+          $ref: "#/components/schemas/Bytes"
+          description: Team key wrapped for the user's (new) public key.
+
+    CreateUserRequest:
+      type: object
+      required:
+        - user_id
+        - email
+        - auth_key
+        - kdf
+        - public_key
+        - enc_private_key
+        - enc_private_key_recovery
+        - recovery_auth_key
+        - personal_team
+      properties:
+        user_id: { $ref: "#/components/schemas/Id" }
+        email: { type: string, format: email }
+        auth_key:
+          $ref: "#/components/schemas/Bytes"
+          description: Derived from the temporary password.
+        kdf: { $ref: "#/components/schemas/KdfParams" }
+        public_key: { $ref: "#/components/schemas/Bytes" }
+        enc_private_key: { $ref: "#/components/schemas/Bytes" }
+        enc_private_key_recovery: { $ref: "#/components/schemas/Bytes" }
+        recovery_auth_key: { $ref: "#/components/schemas/Bytes" }
+        personal_team:
+          type: object
+          required: [id, wrapped_key]
+          properties:
+            id: { $ref: "#/components/schemas/Id" }
+            wrapped_key: { $ref: "#/components/schemas/Bytes" }
+        is_server_admin: { type: boolean, default: false }
+        teams:
+          type: array
+          description: Shared teams to add the user to; each team at most once.
+          items: { $ref: "#/components/schemas/TeamGrant" }
+
+    ResetUserRequest:
+      type: object
+      required:
+        - auth_key
+        - kdf
+        - public_key
+        - enc_private_key
+        - enc_private_key_recovery
+        - recovery_auth_key
+        - personal_team
+      properties:
+        auth_key:
+          $ref: "#/components/schemas/Bytes"
+          description: Derived from the new temporary password.
+        kdf: { $ref: "#/components/schemas/KdfParams" }
+        public_key: { $ref: "#/components/schemas/Bytes" }
+        enc_private_key: { $ref: "#/components/schemas/Bytes" }
+        enc_private_key_recovery: { $ref: "#/components/schemas/Bytes" }
+        recovery_auth_key: { $ref: "#/components/schemas/Bytes" }
+        personal_team:
+          type: object
+          required: [key_version, wrapped_key]
+          properties:
+            key_version: { type: integer, minimum: 2, description: Current key version of the personal team plus one }
+            wrapped_key: { $ref: "#/components/schemas/Bytes" }
+        teams:
+          type: array
+          description: Shared memberships the user keeps or gains, each team at most once. Omitted or empty removes them all.
+          items: { $ref: "#/components/schemas/TeamGrant" }
+
+    RekeyRequest:
+      type: object
+      required:
+        - current_auth_key
+        - new_auth_key
+        - kdf
+        - public_key
+        - enc_private_key
+        - enc_private_key_recovery
+        - recovery_auth_key
+        - wrapped_keys
+      properties:
+        current_auth_key: { $ref: "#/components/schemas/Bytes" }
+        new_auth_key: { $ref: "#/components/schemas/Bytes" }
+        kdf: { $ref: "#/components/schemas/KdfParams" }
+        public_key: { $ref: "#/components/schemas/Bytes" }
+        enc_private_key: { $ref: "#/components/schemas/Bytes" }
+        enc_private_key_recovery: { $ref: "#/components/schemas/Bytes" }
+        recovery_auth_key: { $ref: "#/components/schemas/Bytes" }
+        wrapped_keys:
+          type: array
+          description: One entry per membership of the caller, personal team included.
+          items:
+            type: object
+            required: [team_id, key_version, wrapped_key]
+            properties:
+              team_id: { $ref: "#/components/schemas/Id" }
+              key_version: { type: integer, minimum: 1 }
+              wrapped_key: { $ref: "#/components/schemas/Bytes" }
+
+    AdminUser:
+      type: object
+      description: An account as server admins see it. Never carries key envelopes.
+      required: [user_id, email, is_server_admin, disabled, must_change_password, created_at, public_key, teams]
+      properties:
+        user_id: { $ref: "#/components/schemas/Id" }
+        email: { type: string, format: email }
+        is_server_admin: { type: boolean }
+        disabled: { type: boolean }
+        must_change_password: { type: boolean }
+        created_at: { type: string, format: date-time }
+        public_key: { $ref: "#/components/schemas/Bytes" }
+        teams:
+          type: array
+          description: Every membership, personal team first.
+          items:
+            type: object
+            required: [team_id, personal, role, key_version]
+            properties:
+              team_id: { $ref: "#/components/schemas/Id" }
+              personal: { type: boolean }
+              role: { $ref: "#/components/schemas/Role" }
+              key_version: { type: integer, minimum: 1 }
+
     Tokens:
       type: object
       required: [access_token, refresh_token, expires_in]
@@ -653,7 +942,7 @@ components:
 
     Account:
       type: object
-      required: [user_id, email, is_server_admin, kdf, public_key, enc_private_key, teams]
+      required: [user_id, email, is_server_admin, kdf, public_key, enc_private_key, must_change_password, teams]
       properties:
         user_id: { $ref: "#/components/schemas/Id" }
         email: { type: string, format: email }
@@ -661,6 +950,9 @@ components:
         kdf: { $ref: "#/components/schemas/KdfParams" }
         public_key: { $ref: "#/components/schemas/Bytes" }
         enc_private_key: { $ref: "#/components/schemas/Bytes" }
+        must_change_password:
+          type: boolean
+          description: The key material is the temporary one a server admin generated; the client must call `POST /v1/me/rekey`.
         teams:
           type: array
           items: { $ref: "#/components/schemas/Membership" }

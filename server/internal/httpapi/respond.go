@@ -32,30 +32,37 @@ func invalidField(field, why string) *apiError {
 var (
 	errInvalidCredentials = &apiError{status: http.StatusUnauthorized, code: "invalid_credentials", message: "invalid credentials"}
 	errInvalidToken       = &apiError{status: http.StatusUnauthorized, code: "invalid_token", message: "missing, invalid or expired token"}
+	// errAccountDisabled is only ever returned after the credentials were
+	// verified, so it does not reveal which accounts exist.
+	errAccountDisabled        = &apiError{status: http.StatusForbidden, code: "account_disabled", message: messages["account_disabled"]}
+	errPasswordChangeRequired = &apiError{status: http.StatusForbidden, code: "password_change_required", message: messages["password_change_required"]}
 )
 
 // messages gives the human-readable text for domain error codes.
 var messages = map[string]string{
-	"not_found":               "not found",
-	"user_not_found":          "user not found",
-	"member_not_found":        "member not found",
-	"device_not_found":        "device not found",
-	"invite_not_found":        "invite not found",
-	"invalid_invite":          "invalid, used or expired invite",
-	"invalid_token":           "missing, invalid or expired token",
-	"admin_required":          "only team admins can do this",
-	"personal_team":           "not allowed on a personal team",
-	"email_taken":             "an account with this email already exists",
-	"id_taken":                "an object with this id already exists",
-	"already_member":          "the user is already a member",
-	"last_admin":              "a team must keep at least one admin",
-	"key_version_mismatch":    "key_version does not match the team's key version",
-	"stale_base_seq":          "base_seq is not the team's current seq; pull and retry",
-	"cannot_remove_self":      "the caller cannot remove themselves",
-	"remove_members_mismatch": "remove_members must list current members, once each",
-	"wrapped_keys_mismatch":   "wrapped_keys must cover exactly the remaining members",
-	"items_mismatch":          "items must cover exactly the team's non-deleted items",
-	"cursor_expired":          "cursor is outside the retained history; resync from 0",
+	"not_found":                "not found",
+	"user_not_found":           "user not found",
+	"member_not_found":         "member not found",
+	"device_not_found":         "device not found",
+	"invite_not_found":         "invite not found",
+	"invalid_invite":           "invalid, used or expired invite",
+	"invalid_token":            "missing, invalid or expired token",
+	"admin_required":           "only team admins can do this",
+	"personal_team":            "not allowed on a personal team",
+	"email_taken":              "an account with this email already exists",
+	"id_taken":                 "an object with this id already exists",
+	"already_member":           "the user is already a member",
+	"last_admin":               "at least one admin must remain",
+	"key_version_mismatch":     "key_version does not match the team's key version",
+	"stale_base_seq":           "base_seq is not the team's current seq; pull and retry",
+	"cannot_remove_self":       "the caller cannot remove themselves",
+	"remove_members_mismatch":  "remove_members must list current members, once each",
+	"wrapped_keys_mismatch":    "wrapped_keys must cover exactly the expected entries, once each",
+	"items_mismatch":           "items must cover exactly the team's non-deleted items",
+	"cursor_expired":           "cursor is outside the retained history; resync from 0",
+	"account_disabled":         "this account is disabled",
+	"password_change_required": "the temporary password must be changed first (POST /v1/me/rekey)",
+	"cannot_modify_self":       "server admins cannot do this to their own account",
 }
 
 func fromStoreError(e *store.Error) *apiError {

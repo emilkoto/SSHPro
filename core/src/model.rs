@@ -160,6 +160,8 @@ pub struct Team {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AccountState {
     pub signed_in: bool,
+    /// The password is a temporary one set by an administrator.
+    pub must_change_password: bool,
     /// Signed in, but the server rejected the session: the user must enter
     /// the password again (the data stays on the device meanwhile).
     pub needs_login: bool,
@@ -199,6 +201,25 @@ pub struct Member {
     pub role: Role,
     pub key_fingerprint: String,
     pub added_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AdminUser {
+    pub user_id: Uuid,
+    pub email: String,
+    pub is_server_admin: bool,
+    pub disabled: bool,
+    pub must_change_password: bool,
+    pub created_at: String,
+    pub key_fingerprint: String,
+    /// Shared teams only.
+    pub team_ids: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct TeamGrant {
+    pub team_id: Uuid,
+    pub role: Role,
 }
 
 /// A server host key the user has accepted.

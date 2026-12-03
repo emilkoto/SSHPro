@@ -95,6 +95,8 @@ pub struct Account {
     pub user_id: Uuid,
     pub email: String,
     pub is_server_admin: bool,
+    #[serde(default)]
+    pub must_change_password: bool,
     #[serde(with = "b64")]
     pub public_key: Vec<u8>,
     #[serde(with = "b64")]
@@ -167,6 +169,27 @@ pub struct WireMember {
     pub public_key: Vec<u8>,
     pub role: String,
     pub added_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WireAdminUser {
+    pub user_id: Uuid,
+    pub email: String,
+    pub is_server_admin: bool,
+    pub disabled: bool,
+    pub must_change_password: bool,
+    pub created_at: String,
+    #[serde(with = "b64")]
+    pub public_key: Vec<u8>,
+    #[serde(default)]
+    pub teams: Vec<WireAdminTeam>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WireAdminTeam {
+    pub team_id: Uuid,
+    pub personal: bool,
+    pub key_version: u32,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -295,7 +318,12 @@ fn user_message(status: u16, code: &str, message: &str) -> String {
         "already_member" => "Ese usuario ya es miembro del team",
         "admin_required" => "Solo los administradores del team pueden hacer esto",
         "personal_team" => "Eso no se puede hacer en el team personal",
-        "last_admin" => "El team debe conservar al menos un administrador",
+        "last_admin" => "Debe quedar al menos un administrador",
+        "server_admin_required" => "Solo un administrador del servidor puede hacer esto",
+        "account_disabled" => "Esta cuenta está desactivada; habla con tu administrador",
+        "cannot_modify_self" => "No puedes hacer esto sobre tu propia cuenta",
+        "password_change_required" => "Antes tienes que elegir tu contraseña",
+        "stale_base_seq" => "El team cambió mientras tanto; vuelve a intentarlo",
         _ => "",
     };
     if !known.is_empty() {

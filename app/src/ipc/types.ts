@@ -60,10 +60,12 @@ export type Vault = { teams: Team[]; categories: Category[]; hosts: Host[]; keys
 
 export type AccountState = {
   signed_in: boolean;
+  /** Cuenta creada o restablecida por un administrador: la app se bloquea hasta `account_set_password`. */
+  must_change_password: boolean;
   /** Con sesión, pero el servidor la rechazó: hay que volver a escribir la contraseña. */
   needs_login: boolean;
   email: string | null;
-  /** Puede crear invitaciones. */
+  /** Administrador del servidor: da de alta y gestiona usuarios. */
   is_server_admin: boolean;
   device_name: string;
   /** Huella de la clave pública del usuario (para verificar con compañeros). */
@@ -94,6 +96,23 @@ export type Member = {
   key_fingerprint: string;
   added_at: string;
 };
+
+/** Usuario del servidor, tal como lo ve un administrador. */
+export type AdminUser = {
+  user_id: Id;
+  email: string;
+  is_server_admin: boolean;
+  disabled: boolean;
+  /** Aún no ha entrado con su contraseña temporal. */
+  must_change_password: boolean;
+  /** ISO 8601. */
+  created_at: string;
+  key_fingerprint: string;
+  /** Teams compartidos a los que pertenece; puede incluir teams que quien consulta no ve. */
+  team_ids: Id[];
+};
+
+export type TeamGrant = { team_id: Id; role: Role };
 
 export type ServerInfo = { version: string };
 export type RegisterResult = { recovery_key: string };

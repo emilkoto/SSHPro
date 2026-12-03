@@ -11,6 +11,7 @@ import {
   IconMore,
   IconPlus,
   IconSearch,
+  IconSettings,
   IconTrash,
   IconUser,
 } from "../icons";
@@ -33,6 +34,8 @@ type Props = HostActions & {
   account: AccountState | null;
   sync: SyncStatus | null;
   onOpenAccount: () => void;
+  /** Panel de administración: solo se ofrece al administrador del servidor. */
+  onOpenAdmin: () => void;
   footer: string;
   onNewHost: (categoryId: Id | null) => void;
   onNewCategory: (parentId: Id | null) => void;
@@ -310,6 +313,16 @@ export function Sidebar(props: Props) {
         <span>Claves SSH</span>
         <span className="sidebar__count">{props.keyCount}</span>
       </button>
+      {account?.signed_in && account.is_server_admin && (
+        <button
+          className="sidebar__keys"
+          onClick={props.onOpenAdmin}
+          title="Usuarios y teams del servidor"
+        >
+          <IconSettings />
+          <span>Administración</span>
+        </button>
+      )}
       {account && sync && (
         <button
           className="sidebar__keys sidebar__account"

@@ -13,11 +13,15 @@ const userColumns = `id, email, is_server_admin, auth_hash, recovery_auth_hash,
 	kdf_memory_kib, kdf_iterations, kdf_parallelism, kdf_salt,
 	public_key, enc_private_key, enc_private_key_recovery`
 
+// userSelect is userColumns plus the flags that inserts leave to their defaults.
+const userSelect = userColumns + `, disabled, must_change_password`
+
 func scanUser(row *sql.Row) (*store.User, error) {
 	var u store.User
 	err := row.Scan(&u.ID, &u.Email, &u.IsServerAdmin, &u.AuthHash, &u.RecoveryAuthHash,
 		&u.KDF.MemoryKiB, &u.KDF.Iterations, &u.KDF.Parallelism, &u.KDF.Salt,
-		&u.PublicKey, &u.EncPrivateKey, &u.EncPrivateKeyRecovery)
+		&u.PublicKey, &u.EncPrivateKey, &u.EncPrivateKeyRecovery,
+		&u.Disabled, &u.MustChangePassword)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, store.NotFound("user_not_found")
 	}
@@ -29,12 +33,12 @@ func scanUser(row *sql.Row) (*store.User, error) {
 
 // UserByEmail returns the user with the given (normalised) email.
 func (s *Store) UserByEmail(ctx context.Context, email string) (*store.User, error) {
-	return scanUser(s.r.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE email = ?`, email))
+	return scanUser(s.r.QueryRowContext(ctx, `SELECT `+userSelect+` FROM users WHERE email = ?`, email))
 }
 
 // UserByID returns the user with the given id.
 func (s *Store) UserByID(ctx context.Context, id string) (*store.User, error) {
-	return scanUser(s.r.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE id = ?`, id))
+	return scanUser(s.r.QueryRowContext(ctx, `SELECT `+userSelect+` FROM users WHERE id = ?`, id))
 }
 
 // Register creates the user, their personal team and their first device.
@@ -146,17 +150,19 @@ func (s *Store) CreateDevice(ctx context.Context, userID string, d store.NewDevi
 // lastSeenGranularity bounds how often a request turns into a write.
 const lastSeenGranularity = time.Minute
 
-// SessionByAccessHash resolves a live access token.
+// SessionByAccessHash resolves a live access token. Disabled accounts have
+// no live tokens.
 func (s *Store) SessionByAccessHash(ctx context.Context, hash []byte) (*store.Session, error) {
 	now := s.now()
 	var sess store.Session
 	var expires, lastSeen int64
+	var disabled bool
 	err := s.r.QueryRowContext(ctx, `
-		SELECT d.id, d.user_id, u.is_server_admin, d.access_expires_at, d.last_seen_at
+		SELECT d.id, d.user_id, u.is_server_admin, u.must_change_password, u.disabled, d.access_expires_at, d.last_seen_at
 		FROM devices d JOIN users u ON u.id = d.user_id
 		WHERE d.access_hash = ?`, hash).
-		Scan(&sess.DeviceID, &sess.UserID, &sess.IsServerAdmin, &expires, &lastSeen)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && expires <= ms(now)) {
+		Scan(&sess.DeviceID, &sess.UserID, &sess.IsServerAdmin, &sess.MustChangePassword, &disabled, &expires, &lastSeen)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (disabled || expires <= ms(now))) {
 		return nil, store.Unauthorized("invalid_token")
 	}
 	if err != nil {
@@ -177,19 +183,19 @@ func (s *Store) RotateRefresh(ctx context.Context, p store.RefreshParams) error 
 	revoked := false
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		var deviceID string
-		var rotated bool
+		var rotated, disabled bool
 		var expires int64
 		err := tx.QueryRowContext(ctx, `
-			SELECT rt.device_id, rt.rotated, d.refresh_expires_at
-			FROM refresh_tokens rt JOIN devices d ON d.id = rt.device_id
-			WHERE rt.token_hash = ?`, p.OldRefreshHash).Scan(&deviceID, &rotated, &expires)
+			SELECT rt.device_id, rt.rotated, d.refresh_expires_at, u.disabled
+			FROM refresh_tokens rt JOIN devices d ON d.id = rt.device_id JOIN users u ON u.id = d.user_id
+			WHERE rt.token_hash = ?`, p.OldRefreshHash).Scan(&deviceID, &rotated, &expires, &disabled)
 		if errors.Is(err, sql.ErrNoRows) {
 			return store.Unauthorized("invalid_token")
 		}
 		if err != nil {
 			return err
 		}
-		if rotated || expires <= ms(now) {
+		if rotated || disabled || expires <= ms(now) {
 			// Commit the revocation, then report the failure.
 			revoked = true
 			_, err := tx.ExecContext(ctx, `DELETE FROM devices WHERE id = ?`, deviceID)

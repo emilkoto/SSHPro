@@ -12,13 +12,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::json;
-use sshpro_crypto::{public_key_fingerprint, KdfParams, MasterKey, RecoveryKey, UserKeypair};
+use sshpro_crypto::{
+    public_key_fingerprint, KdfParams, MasterKey, RecoveryKey, TeamKey, UserKeypair,
+};
 use tokio::sync::Notify;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::error::{CoreError, Result};
-use crate::model::{AccountState, Member, Role, SyncState, SyncStatus, Team};
+use crate::model::{AccountState, AdminUser, Member, Role, SyncState, SyncStatus, Team, TeamGrant};
 use crate::remote::{self, b64, Client, Method};
 use crate::secrets::{Secret, SecretStore};
 use crate::store::{AccountInfo, Store};
@@ -124,6 +126,7 @@ impl SyncEngine {
         let account = self.store.account();
         AccountState {
             signed_in: account.is_some(),
+            must_change_password: account.as_ref().is_some_and(|a| a.must_change_password),
             needs_login: account.is_some() && self.expired.load(Ordering::SeqCst),
             key_fingerprint: account
                 .as_ref()
@@ -373,6 +376,7 @@ impl SyncEngine {
             email: created.account.email,
             is_server_admin: created.account.is_server_admin,
             device_id: created.device_id,
+            must_change_password: false,
         })?;
         drop(session);
         self.set_status(SyncState::Syncing, None);
@@ -503,7 +507,281 @@ impl SyncEngine {
         Ok(())
     }
 
+    /// First sign-in with a temporary password: sets the user's own
+    /// password and replaces the key pair the administrator generated, so
+    /// that nobody else has ever seen the user's private key. Returns the
+    /// new recovery key.
+    pub async fn set_password(&self, current: &str, new: &str) -> Result<Zeroizing<String>> {
+        check_password(new)?;
+        if current == new {
+            return Err(CoreError::Invalid(
+                "La contraseña nueva debe ser distinta de la temporal".into(),
+            ));
+        }
+        let account = self.store.account().ok_or(CoreError::NotSignedIn)?;
+        let user_id = self.store.identity()?.user_id;
+
+        let kdf: remote::Kdf = {
+            let mut session = self.session.lock().await;
+            let base = self.base(&mut session).await?;
+            self.client
+                .call(
+                    Method::POST,
+                    &base,
+                    "/v1/auth/prelogin",
+                    None,
+                    Some(&json!({ "email": account.email })),
+                )
+                .await?
+        };
+        let old_params = kdf.to_params()?;
+        let (current, new) = (
+            Zeroizing::new(current.to_string()),
+            Zeroizing::new(new.to_string()),
+        );
+        let (body, keypair, recovery_text) = {
+            let store = self.store.clone();
+            blocking(move || {
+                let current_auth = MasterKey::derive(&current, &old_params)?.auth_key();
+                let fresh = NewCredentials::generate(user_id, &new)?;
+                let wrapped: Vec<_> = store
+                    .rewrap_all(&fresh.keypair.public_key())?
+                    .into_iter()
+                    .map(|(team_id, key_version, wrapped)| {
+                        json!({
+                            "team_id": team_id,
+                            "key_version": key_version,
+                            "wrapped_key": b64::encode(&wrapped),
+                        })
+                    })
+                    .collect();
+                let mut body = fresh.fields.clone();
+                let new_auth = body
+                    .as_object_mut()
+                    .and_then(|fields| fields.remove("auth_key"))
+                    .unwrap_or_default();
+                body["new_auth_key"] = new_auth;
+                body["current_auth_key"] = json!(b64::encode(current_auth.as_ref()));
+                body["wrapped_keys"] = json!(wrapped);
+                Ok((body, fresh.keypair, fresh.recovery_text))
+            })
+            .await?
+        };
+
+        let updated: remote::Account = self
+            .authed(Method::POST, "/v1/me/rekey", Some(&body))
+            .await
+            .map_err(|e| match e {
+                CoreError::Server { status: 401, .. } => {
+                    CoreError::Invalid("La contraseña temporal no es correcta".into())
+                }
+                other => other,
+            })?;
+        self.store
+            .adopt_account(&updated, keypair, account.device_id)?;
+        self.emit(SyncEvent::VaultChanged);
+        self.sync_now();
+        Ok(recovery_text)
+    }
+
+    // ----- administration ------------------------------------------------
+
+    pub async fn admin_users(&self) -> Result<Vec<AdminUser>> {
+        let users: Vec<remote::WireAdminUser> = self
+            .authed(Method::GET, "/v1/admin/users", None::<&()>)
+            .await?;
+        users.into_iter().map(admin_user).collect()
+    }
+
+    /// Creates a user with a temporary password and adds them to `teams`.
+    /// The key material made here is replaced on the user's first sign-in.
+    pub async fn admin_create_user(
+        &self,
+        email: &str,
+        password: &str,
+        is_server_admin: bool,
+        teams: &[TeamGrant],
+    ) -> Result<AdminUser> {
+        let email = check_email(email)?;
+        check_password(password)?;
+        let user_id = Uuid::now_v7();
+        let password = Zeroizing::new(password.to_string());
+        let fresh = blocking(move || NewCredentials::generate(user_id, &password)).await?;
+        let public_key = fresh.keypair.public_key();
+
+        let personal = Uuid::now_v7();
+        let mut body = fresh.fields;
+        body["user_id"] = json!(user_id);
+        body["email"] = json!(email);
+        body["is_server_admin"] = json!(is_server_admin);
+        body["personal_team"] = json!({
+            "id": personal,
+            "wrapped_key": b64::encode(
+                &TeamKey::generate(1)?.wrap_for(personal.as_bytes(), &public_key)?
+            ),
+        });
+        body["teams"] = self.grants(teams, &public_key)?;
+        let created: remote::WireAdminUser = self
+            .authed(Method::POST, "/v1/admin/users", Some(&body))
+            .await?;
+        admin_user(created)
+    }
+
+    pub async fn admin_update_user(
+        &self,
+        user_id: Uuid,
+        disabled: Option<bool>,
+        is_server_admin: Option<bool>,
+    ) -> Result<AdminUser> {
+        let mut body = serde_json::Map::new();
+        if let Some(disabled) = disabled {
+            body.insert("disabled".into(), json!(disabled));
+        }
+        if let Some(admin) = is_server_admin {
+            body.insert("is_server_admin".into(), json!(admin));
+        }
+        let updated: remote::WireAdminUser = self
+            .authed(
+                Method::PATCH,
+                &format!("/v1/admin/users/{user_id}"),
+                Some(&body),
+            )
+            .await?;
+        admin_user(updated)
+    }
+
+    /// Gives a user who lost their password a new temporary one. Their old
+    /// key pair is gone, so their personal data cannot be recovered and the
+    /// teams they keep are the ones re-granted here.
+    pub async fn admin_reset_user(
+        &self,
+        user_id: Uuid,
+        password: &str,
+        teams: &[TeamGrant],
+    ) -> Result<AdminUser> {
+        check_password(password)?;
+        let users: Vec<remote::WireAdminUser> = self
+            .authed(Method::GET, "/v1/admin/users", None::<&()>)
+            .await?;
+        let personal = users
+            .iter()
+            .find(|u| u.user_id == user_id)
+            .and_then(|u| u.teams.iter().find(|t| t.personal))
+            .ok_or(CoreError::NotFound("usuario"))?;
+
+        let password = Zeroizing::new(password.to_string());
+        let fresh = blocking(move || NewCredentials::generate(user_id, &password)).await?;
+        let public_key = fresh.keypair.public_key();
+        let version = personal.key_version + 1;
+
+        let mut body = fresh.fields;
+        body["personal_team"] = json!({
+            "key_version": version,
+            "wrapped_key": b64::encode(
+                &TeamKey::generate(version)?.wrap_for(personal.team_id.as_bytes(), &public_key)?
+            ),
+        });
+        body["teams"] = self.grants(teams, &public_key)?;
+        let updated: remote::WireAdminUser = self
+            .authed(
+                Method::POST,
+                &format!("/v1/admin/users/{user_id}/reset"),
+                Some(&body),
+            )
+            .await?;
+        admin_user(updated)
+    }
+
+    /// Team keys wrapped for a user's public key, as the API expects them.
+    fn grants(&self, teams: &[TeamGrant], public_key: &[u8; 32]) -> Result<serde_json::Value> {
+        let mut grants = Vec::new();
+        for grant in teams {
+            let (key_version, wrapped) = self.store.wrap_team_key(grant.team_id, public_key)?;
+            grants.push(json!({
+                "team_id": grant.team_id,
+                "role": grant.role.as_str(),
+                "key_version": key_version,
+                "wrapped_key": b64::encode(&wrapped),
+            }));
+        }
+        Ok(json!(grants))
+    }
+
     // ----- teams ---------------------------------------------------------
+
+    /// Removes a member. The team key is rotated and every item encrypted
+    /// again, so the removed user's copy of the old key opens nothing new.
+    pub async fn remove_member(&self, team_id: Uuid, user_id: Uuid) -> Result<()> {
+        if self.store.identity()?.user_id == user_id {
+            return Err(CoreError::Invalid(
+                "No puedes quitarte a ti mismo del team".into(),
+            ));
+        }
+        let path = format!("/v1/teams/{team_id}/rotate-key");
+        // Retried once if someone else wrote to the team meanwhile.
+        for attempt in 0..2 {
+            // The rotation must start from the team's latest state.
+            self.sync_once().await?;
+            let members: Vec<remote::WireMember> = self
+                .authed(
+                    Method::GET,
+                    &format!("/v1/teams/{team_id}/members"),
+                    None::<&()>,
+                )
+                .await?;
+            if !members.iter().any(|m| m.user_id == user_id) {
+                return Err(CoreError::NotFound("miembro"));
+            }
+            let remaining = members
+                .iter()
+                .filter(|m| m.user_id != user_id)
+                .map(|m| Ok((m.user_id, public_key_array(&m.public_key)?)))
+                .collect::<Result<Vec<_>>>()?;
+            let rotation = self.store.rotation(team_id, &remaining)?;
+            let body = json!({
+                "base_seq": rotation.base_seq,
+                "new_key_version": rotation.new_key_version,
+                "wrapped_keys": rotation.wrapped_keys.iter().map(|(user, wrapped)| json!({
+                    "user_id": user, "wrapped_key": b64::encode(wrapped),
+                })).collect::<Vec<_>>(),
+                "remove_members": [user_id],
+                "items": rotation.items.iter().map(|(id, blob)| json!({
+                    "id": id, "blob": b64::encode(blob),
+                })).collect::<Vec<_>>(),
+            });
+            let result: Result<remote::Membership> =
+                self.authed(Method::POST, &path, Some(&body)).await;
+            match result {
+                Ok(_) => {
+                    // The new key and the re-encrypted items come down here.
+                    self.sync_once().await?;
+                    return Ok(());
+                }
+                Err(CoreError::Server { status: 409, .. }) if attempt == 0 => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn set_role(&self, team_id: Uuid, user_id: Uuid, role: Role) -> Result<Member> {
+        let updated: remote::WireMember = self
+            .authed(
+                Method::PATCH,
+                &format!("/v1/teams/{team_id}/members/{user_id}"),
+                Some(&json!({ "role": role.as_str() })),
+            )
+            .await?;
+        member(updated)
+    }
+
+    pub async fn delete_team(&self, team_id: Uuid) -> Result<()> {
+        let _: () = self
+            .authed(Method::DELETE, &format!("/v1/teams/{team_id}"), None::<&()>)
+            .await?;
+        // The membership is gone from the account: this drops the team here.
+        self.sync_once().await
+    }
 
     pub async fn create_team(&self, name: &str) -> Result<Team> {
         if name.trim().is_empty() {
@@ -618,6 +896,11 @@ impl SyncEngine {
             self.set_status(SyncState::Local, None);
             return Ok(());
         }
+        if self.store.account().is_some_and(|a| a.must_change_password) {
+            let e = CoreError::Invalid("Antes tienes que elegir tu contraseña".into());
+            self.set_status(SyncState::Error, Some(e.to_string()));
+            return Err(e);
+        }
         self.set_status(SyncState::Syncing, None);
         let mut changed = false;
         let result = self.cycle(&mut changed).await;
@@ -711,6 +994,58 @@ impl SyncEngine {
         }
         Ok(())
     }
+}
+
+/// Credentials and key material for a new password: used when an
+/// administrator creates or resets a user, and when a user re-keys.
+struct NewCredentials {
+    keypair: UserKeypair,
+    /// `auth_key`, `kdf`, `public_key`, `enc_private_key`,
+    /// `enc_private_key_recovery` and `recovery_auth_key`, ready to send.
+    fields: serde_json::Value,
+    recovery_text: Zeroizing<String>,
+}
+
+impl NewCredentials {
+    /// Slow (Argon2id): call it through [`blocking`].
+    fn generate(user_id: Uuid, password: &str) -> Result<Self> {
+        let kdf = KdfParams::generate()?;
+        let master = MasterKey::derive(password, &kdf)?;
+        let recovery = RecoveryKey::generate()?;
+        let keypair = UserKeypair::generate()?;
+        let fields = json!({
+            "auth_key": b64::encode(master.auth_key().as_ref()),
+            "kdf": remote::Kdf::from_params(&kdf),
+            "public_key": b64::encode(&keypair.public_key()),
+            "enc_private_key": b64::encode(&keypair.seal(&master.kek(), user_id.as_bytes())?),
+            "enc_private_key_recovery":
+                b64::encode(&keypair.seal(&recovery.kek(), user_id.as_bytes())?),
+            "recovery_auth_key": b64::encode(recovery.auth_key().as_ref()),
+        });
+        Ok(Self {
+            keypair,
+            fields,
+            recovery_text: recovery.to_display(),
+        })
+    }
+}
+
+fn admin_user(u: remote::WireAdminUser) -> Result<AdminUser> {
+    Ok(AdminUser {
+        key_fingerprint: public_key_fingerprint(&public_key_array(&u.public_key)?),
+        team_ids: u
+            .teams
+            .iter()
+            .filter(|t| !t.personal)
+            .map(|t| t.team_id)
+            .collect(),
+        user_id: u.user_id,
+        email: u.email,
+        is_server_admin: u.is_server_admin,
+        disabled: u.disabled,
+        must_change_password: u.must_change_password,
+        created_at: u.created_at,
+    })
 }
 
 /// Runs CPU-heavy work (Argon2id) off the async runtime.

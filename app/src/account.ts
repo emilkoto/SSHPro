@@ -64,3 +64,20 @@ export function formatDate(iso: string, withTime = false): string {
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleString("es", withTime ? { dateStyle: "medium", timeStyle: "short" } : { dateStyle: "medium" });
 }
+
+/** Sin caracteres que se confundan al dictarlos (0/O, 1/I). 32 símbolos: sin sesgo al reducir un byte. */
+const TEMP_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/** Contraseña temporal aleatoria: 4 grupos de 5 caracteres (100 bits). */
+export function generateTempPassword(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(20));
+  let out = "";
+  bytes.forEach((b, i) => {
+    if (i > 0 && i % 5 === 0) out += "-";
+    out += TEMP_ALPHABET[b % TEMP_ALPHABET.length];
+  });
+  return out;
+}
+
+export const sameEmail = (a: string | null, b: string | null): boolean =>
+  a !== null && b !== null && a.trim().toLowerCase() === b.trim().toLowerCase();

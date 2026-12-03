@@ -151,6 +151,7 @@ type Team = { id: Id; name: string; personal: boolean; role: Role };
 ```ts
 type AccountState = {
   signed_in: boolean;
+  must_change_password: boolean;   // cuenta creada o restablecida por un administrador: bloquear la app hasta llamar a account_set_password
   needs_login: boolean;            // con sesión, pero el servidor la rechazó: pedir la contraseña otra vez (account_login con el mismo correo)
   email: string | null;
   is_server_admin: boolean;        // puede crear invitaciones
@@ -200,3 +201,34 @@ type Member = { user_id: Id; email: string; role: Role; key_fingerprint: string;
 | `vault_changed` | — | La sincronización cambió datos: volver a pedir `vault_get` |
 
 La contraseña mínima es de 10 caracteres (lo valida el núcleo). Las contraseñas de hosts y passphrases recordadas **no** se sincronizan.
+
+## Administración de usuarios
+
+Los usuarios los da de alta un **administrador del servidor** (`is_server_admin`) con una contraseña temporal; no hay registro libre. `account_register` queda solo para crear el primer administrador con el código de arranque del servidor, e `invite_create` ya no se usa en la interfaz.
+
+```ts
+type AdminUser = {
+  user_id: Id;
+  email: string;
+  is_server_admin: boolean;
+  disabled: boolean;
+  must_change_password: boolean; // aún no ha entrado con su contraseña temporal
+  created_at: string;            // ISO 8601
+  key_fingerprint: string;
+  team_ids: Id[];                // teams compartidos a los que pertenece (puede incluir teams que quien consulta no ve)
+};
+type TeamGrant = { team_id: Id; role: Role };
+```
+
+| Comando | Argumentos | Devuelve |
+|---|---|---|
+| `admin_users` | — | `AdminUser[]` |
+| `admin_user_create` | `{ email, password, is_server_admin: boolean, teams: TeamGrant[] }` | `AdminUser` — `password` es temporal (mín. 10); `teams` solo admite teams donde quien llama es `admin` |
+| `admin_user_update` | `{ user_id: Id; disabled: boolean \| null; is_server_admin: boolean \| null }` | `AdminUser` — `null` = no cambiar; no se puede aplicar a uno mismo |
+| `admin_user_reset` | `{ user_id: Id; password: string; teams: TeamGrant[] }` | `AdminUser` — nueva contraseña temporal. **El usuario pierde su team personal** y sale de todos los teams salvo los de `teams` |
+| `account_set_password` | `{ current_password: string; new_password: string }` | `{ recovery_key: string }` — primer inicio de sesión: cambia la contraseña y regenera la clave personal; mostrar la clave de recuperación una sola vez |
+| `team_remove_member` | `{ team_id: Id; user_id: Id }` | `void` — solo `admin` del team; rota la clave del team y recifra sus elementos (puede tardar) |
+| `team_set_role` | `{ team_id: Id; user_id: Id; role: Role }` | `Member` |
+| `team_delete` | `{ id: Id }` | `void` — solo `admin`; no aplica al personal |
+
+Mientras `must_change_password` sea verdadero no hay sincronización: la interfaz debe mostrar, sin poder cerrarla, la pantalla de «elige tu contraseña» (temporal + nueva + repetir) y después la clave de recuperación. Un usuario desactivado ve el error al iniciar sesión o como `sync_status` de error.
