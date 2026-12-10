@@ -3,6 +3,8 @@
 //! Keep this layer thin; the contract is `docs/ipc.md`. Commands must never
 //! return stored secrets to the webview.
 
+#[cfg(target_os = "ios")]
+mod ios;
 mod windows;
 
 use std::sync::{Arc, Mutex};
@@ -774,7 +776,15 @@ async fn sftp_download(
     if let Ok(downloads) = app.path().download_dir() {
         dialog = dialog.set_directory(downloads);
     }
-    let Some(folder) = dialog.blocking_pick_folder() else {
+    // Phones have no folder picker; the mobile UI has no SFTP either.
+    #[cfg(mobile)]
+    let picked: Option<tauri_plugin_dialog::FilePath> = {
+        let _ = dialog;
+        None
+    };
+    #[cfg(desktop)]
+    let picked = dialog.blocking_pick_folder();
+    let Some(folder) = picked else {
         return Ok(Vec::new());
     };
     let folder = folder.into_path().map_err(|e| {
@@ -1168,7 +1178,11 @@ fn on_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // The phone app can lock itself behind Face ID or a fingerprint.
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_biometric::init());
+    builder
         .plugin(tauri_plugin_dialog::init())
         .on_window_event(windows::on_window_event)
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -1181,6 +1195,8 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            #[cfg(target_os = "ios")]
+            ios::full_screen_webview(app);
             if let Err(e) = setup(app) {
                 // Without the vault nothing works: say why instead of
                 // closing silently.

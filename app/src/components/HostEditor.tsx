@@ -13,6 +13,7 @@ import {
   type EndpointDraft,
   type HostDraft,
 } from "../validation";
+import { isMobile } from "../platform";
 import { Modal } from "./Modal";
 
 type Props = {
@@ -211,7 +212,10 @@ export function HostEditor({
                 ["key", t("hostEditor.authKey")],
                 ["key_file", t("hostEditor.authKeyFile")],
               ] as const
-            ).map(([value, label]) => (
+            )
+              // Un teléfono no tiene archivos de clave propios; la opción sigue para un host que ya la usa.
+              .filter(([value]) => !isMobile || value !== "key_file" || draft.authType === "key_file")
+              .map(([value, label]) => (
               <label key={value} className={draft.authType === value ? "is-active" : ""}>
                 <input
                   type="radio"

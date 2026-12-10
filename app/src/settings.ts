@@ -19,7 +19,22 @@ export type Settings = {
   confirmClose: boolean;
   /** La barra lateral queda en la tira de iconos. */
   sidebarCollapsed: boolean;
+  /** Teléfono: letras de las combinaciones Ctrl de un toque, separadas por espacios. */
+  quickKeys: string;
+  /** Teléfono: pedir Face ID / huella al abrir la app. */
+  lockEnabled: boolean;
 };
+
+export const DEFAULT_QUICK_KEYS = "C D Z L R A E K U W";
+
+/** Letras válidas de `quickKeys`, sin repetir y en mayúsculas. */
+export function parseQuickKeys(text: string): string[] {
+  const seen = new Set<string>();
+  for (const ch of text.toUpperCase()) {
+    if (/[A-Z\[\]\\^_@]/.test(ch)) seen.add(ch);
+  }
+  return [...seen];
+}
 
 export const FONT_SIZE = { min: 10, max: 22 };
 export const SCROLLBACK_CHOICES = [1000, 5000, 10000, 50000, 100000];
@@ -49,6 +64,8 @@ export const DEFAULT_SETTINGS: Settings = {
   scrollback: 10000,
   confirmClose: true,
   sidebarCollapsed: false,
+  quickKeys: DEFAULT_QUICK_KEYS,
+  lockEnabled: true,
 };
 
 const KEY = "sshpro.settings";
@@ -82,6 +99,8 @@ function parse(raw: string | null): Settings {
   if (typeof saved.scrollback === "number") out.scrollback = clamp(saved.scrollback, 100, 1000000);
   if (typeof saved.confirmClose === "boolean") out.confirmClose = saved.confirmClose;
   if (typeof saved.sidebarCollapsed === "boolean") out.sidebarCollapsed = saved.sidebarCollapsed;
+  if (typeof saved.quickKeys === "string") out.quickKeys = saved.quickKeys.slice(0, 80);
+  if (typeof saved.lockEnabled === "boolean") out.lockEnabled = saved.lockEnabled;
   return out;
 }
 
@@ -108,7 +127,11 @@ export function updateSettings(patch: Partial<Settings>) {
 }
 
 export const resetSettings = () =>
-  updateSettings({ ...DEFAULT_SETTINGS, sidebarCollapsed: current.sidebarCollapsed });
+  updateSettings({
+    ...DEFAULT_SETTINGS,
+    sidebarCollapsed: current.sidebarCollapsed,
+    lockEnabled: current.lockEnabled,
+  });
 
 function subscribe(fn: () => void): () => void {
   listeners.add(fn);

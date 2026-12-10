@@ -1,16 +1,31 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { App } from "./App";
 import { backend } from "./ipc";
+import { isMobile } from "./platform";
 import "./styles.css";
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+const root = createRoot(document.getElementById("root")!);
 
-// La ventana se crea oculta; se enseña cuando ya hay algo pintado (dos fotogramas después).
-requestAnimationFrame(() =>
-  requestAnimationFrame(() => void backend.windowReady().catch(() => {})),
-);
+// Cada interfaz en su trozo: el teléfono no carga el editor ni el SFTP, y el
+// escritorio no carga la barra de teclas.
+if (isMobile) {
+  void import("./mobile/MobileApp").then(({ MobileApp }) =>
+    root.render(
+      <StrictMode>
+        <MobileApp />
+      </StrictMode>,
+    ),
+  );
+} else {
+  void import("./App").then(({ App }) => {
+    root.render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    );
+    // La ventana se crea oculta; se enseña cuando ya hay algo pintado (dos fotogramas después).
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => void backend.windowReady().catch(() => {})),
+    );
+  });
+}

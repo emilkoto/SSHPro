@@ -449,6 +449,7 @@ pub fn window_send_tab(
         .ok_or("Esa ventana ya no está abierta.")?;
     app.emit_to(label.as_str(), "tab_incoming", tab)
         .map_err(|e| format!("No se pudo mover la pestaña: {e}"))?;
+    #[cfg(desktop)]
     let _ = target.unminimize();
     let _ = target.set_focus();
     Ok(())

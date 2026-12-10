@@ -1,0 +1,6 @@
+<!-- The desktop icon, full bleed: iOS rounds the corners itself and wants no transparency. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <rect width="1024" height="1024" fill="#14161c"/>
+  <path d="M300 372 L476 512 L300 652" fill="none" stroke="#4fd1a5" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M540 660 H740" fill="none" stroke="#e6e8ee" stroke-width="72" stroke-linecap="round"/>
+</svg>

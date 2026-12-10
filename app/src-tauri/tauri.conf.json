@@ -17,7 +17,8 @@
         "width": 1280,
         "height": 800,
         "visible": false,
-        "backgroundColor": "#111318"
+        "backgroundColor": "#111318",
+        "disableInputAccessoryView": true
       }
     ],
     "security": {
@@ -36,6 +37,9 @@
     ],
     "macOS": {
       "signingIdentity": "-"
+    },
+    "iOS": {
+      "developmentTeam": "9A7BR883G9"
     }
   },
   "plugins": {
