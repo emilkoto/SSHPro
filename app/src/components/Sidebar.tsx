@@ -12,6 +12,7 @@ import {
   IconPlus,
   IconSearch,
   IconSettings,
+  IconShieldUser,
   IconSidebar,
   IconTrash,
   IconUser,
@@ -39,6 +40,7 @@ type Props = HostActions & {
   onOpenAccount: () => void;
   /** Panel de administración: solo se ofrece al administrador del servidor. */
   onOpenAdmin: () => void;
+  onOpenSettings: () => void;
   footer: string;
   onNewHost: (categoryId: Id | null) => void;
   onNewCategory: (parentId: Id | null) => void;
@@ -319,9 +321,17 @@ export function Sidebar(raw: Props) {
               aria-label="Administración"
               onClick={props.onOpenAdmin}
             >
-              <IconSettings />
+              <IconShieldUser />
             </button>
           )}
+          <button
+            className="icon-btn rail__btn"
+            title={`Ajustes (${SHORTCUT_LABEL.settings})`}
+            aria-label="Ajustes"
+            onClick={props.onOpenSettings}
+          >
+            <IconSettings />
+          </button>
           {account && sync && (
             <button
               className="icon-btn rail__btn rail__account"
@@ -433,10 +443,18 @@ export function Sidebar(raw: Props) {
           onClick={props.onOpenAdmin}
           title="Usuarios y teams del servidor"
         >
-          <IconSettings />
+          <IconShieldUser />
           <span>Administración</span>
         </button>
       )}
+      <button
+        className="sidebar__keys"
+        onClick={props.onOpenSettings}
+        title={`Ajustes (${SHORTCUT_LABEL.settings})`}
+      >
+        <IconSettings />
+        <span>Ajustes</span>
+      </button>
       {account && sync && (
         <button
           className="sidebar__keys sidebar__account"

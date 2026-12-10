@@ -57,6 +57,7 @@ export const tauriBackend: Backend = {
   windowTakeTab: () => invoke("window_take_tab"),
   windowSendTab: (label, tab) => invoke("window_send_tab", { label, tab }),
   windowClose: () => invoke("window_close"),
+  windowReady: () => invoke("window_ready"),
   tabDrag: (point, done) => invoke("tab_drag", { x: point.x, y: point.y, done }),
 
   sftpList: (session_id, path) => invoke("sftp_list", { session_id, path }),

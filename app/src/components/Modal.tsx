@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, type ReactNode } from "react";
 
 type Props = {
   title: string;
@@ -22,6 +22,12 @@ type Props = {
   className?: string;
 };
 
+/**
+ * true: el primer `Modal` de dentro se pinta en línea, como una sección de la página que
+ * lo contiene (Ajustes), en vez de como diálogo. Los que abra él sí son diálogos.
+ */
+export const ModalEmbed = createContext(false);
+
 const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -38,6 +44,7 @@ export function Modal({
   escape = true,
   className,
 }: Props) {
+  const embedded = useContext(ModalEmbed);
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
 
@@ -46,7 +53,7 @@ export function Modal({
 
   useEffect(() => {
     const root = ref.current;
-    if (!active || !root || root.contains(document.activeElement)) return;
+    if (embedded || !active || !root || root.contains(document.activeElement)) return;
     if (!tookFocusRef.current) previousRef.current = document.activeElement as HTMLElement | null;
     tookFocusRef.current = true;
     const target =
@@ -63,6 +70,7 @@ export function Modal({
     },
     [],
   );
+  // (En línea no toma el foco ni atiende teclas: eso es cosa de la página.)
 
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -70,6 +78,7 @@ export function Modal({
   // Escucha en el documento: el foco puede haberse perdido (p. ej. al desaparecer
   // el botón enfocado) y el diálogo debe seguir respondiendo a Escape y Tab.
   useEffect(() => {
+    if (embedded) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const root = ref.current;
       if (!root) return;
@@ -107,7 +116,21 @@ export function Modal({
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [scope, active, escape]);
+  }, [embedded, scope, active, escape]);
+
+  if (embedded) {
+    return (
+      <ModalEmbed.Provider value={false}>
+        <section ref={ref} className="embed" aria-labelledby={titleId}>
+          <h2 id={titleId} className="embed__title">
+            {title}
+          </h2>
+          <div className="embed__body">{children}</div>
+          {footer && <footer className="embed__footer">{footer}</footer>}
+        </section>
+      </ModalEmbed.Provider>
+    );
+  }
 
   return (
     <div

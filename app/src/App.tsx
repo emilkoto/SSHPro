@@ -24,9 +24,11 @@ import { KeysDialog } from "./components/KeysDialog";
 import { ConfirmDialog } from "./components/Modal";
 import { Sidebar } from "./components/Sidebar";
 import { HostPicker } from "./components/HostPicker";
+import { Settings, type SettingsSection } from "./components/Settings";
 import { TeamCreateDialog, TeamManageDialog } from "./components/TeamsDialog";
 import { Workspace } from "./components/Workspace";
 import { computeLayout, neighbor, type PaneId, type SplitDir } from "./layout";
+import { getSettings, updateSettings, useSettings } from "./settings";
 import { matchCommand, type Command } from "./shortcuts";
 import { detachPane, isTabTransfer, type TabTransfer } from "./tabTransfer";
 import type { TabState } from "./useSession";
@@ -58,8 +60,6 @@ const paneTitle = (host: Host, endpointId: Id | null): string => {
 type Dialog =
   | { kind: "host"; host: Host | null; categoryId: Id | null }
   | { kind: "category"; category: Category | null; parentId: Id | null }
-  | { kind: "keys" }
-  | { kind: "account" }
   | { kind: "admin"; tab: AdminTab }
   // `teamId` ausente = el team seleccionado. `fromAdmin`: al cerrar se vuelve al panel de administración.
   | { kind: "team"; mode: "create" | "manage"; teamId?: Id; fromAdmin?: boolean }
@@ -93,7 +93,6 @@ function useMediaQuery(query: string): boolean {
   return matches;
 }
 
-const SIDEBAR_KEY = "sshpro.sidebar.collapsed";
 const APP_TITLE = "SSHPro";
 const TITLE_SUFFIX = ` — ${APP_TITLE}`;
 /** Cómo nombrar otra ventana en un menú, a partir de su título. */
@@ -110,7 +109,10 @@ export function App() {
   const [ws, setWs] = useState<WorkspaceState>(emptyWorkspace);
   /** Buscador de hosts abierto, y dónde irá la pestaña que se elija. */
   const [picker, setPicker] = useState<{ place: Place } | null>(null);
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(SIDEBAR_KEY) === "1");
+  const settings = useSettings();
+  const collapsed = settings.sidebarCollapsed;
+  /** Página de ajustes abierta, y en qué sección. */
+  const [settingsPage, setSettingsPage] = useState<SettingsSection | null>(null);
   /** Con la barra lateral recogida: el panel completo está desplegado por encima. */
   const [overlay, setOverlay] = useState(false);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -136,7 +138,7 @@ export function App() {
   const mustChangePassword = Boolean(account?.signed_in && account.must_change_password);
   const locked = forcing || mustChangePassword;
   const dialogOpenRef = useRef(false);
-  dialogOpenRef.current = dialog !== null || locked || picker !== null;
+  dialogOpenRef.current = dialog !== null || locked || picker !== null || settingsPage !== null;
   const accountRef = useRef(account);
   accountRef.current = account;
   const vaultRef = useRef(vault);
@@ -216,9 +218,15 @@ export function App() {
   }, [notice]);
 
   const setSidebarCollapsed = useCallback((value: boolean) => {
-    setCollapsed(value);
     setOverlay(false);
-    localStorage.setItem(SIDEBAR_KEY, value ? "1" : "0");
+    updateSettings({ sidebarCollapsed: value });
+  }, []);
+
+  /** Abre los ajustes en una sección, cerrando el diálogo que hubiera. */
+  const openSettings = useCallback((section: SettingsSection) => {
+    setDialog(null);
+    setPicker(null);
+    setSettingsPage(section);
   }, []);
 
   // ── Pestañas y grupos ─────────────────────────────────
@@ -257,6 +265,26 @@ export function App() {
 
   // Quitar una pestaña desmonta su panel, y eso cierra su sesión (session_close).
   const closeTab = useCallback((pane: PaneId) => setWs((prev) => removePane(prev, pane)), []);
+
+  /** Cerrar a petición del usuario: una sesión conectada se confirma antes, si así está ajustado. */
+  const requestClose = useCallback(
+    (paneId: PaneId) => {
+      const pane = wsRef.current.panes.find((p) => p.id === paneId);
+      if (!pane) return;
+      if (pane.state !== "connected" || !getSettings().confirmClose) {
+        closeTab(paneId);
+        return;
+      }
+      setDialog({
+        kind: "confirm",
+        title: "Cerrar la pestaña",
+        message: `«${pane.title}» está conectada. Al cerrar la pestaña se corta la sesión.`,
+        confirmLabel: "Cerrar y desconectar",
+        run: async () => closeTab(paneId),
+      });
+    },
+    [closeTab],
+  );
 
   const focusGroupById = useCallback(
     (group: GroupId) => setWs((prev) => focusGroup(prev, group)),
@@ -424,11 +452,11 @@ export function App() {
               onSelect: () => void moveTab(pane, { window: w.label }),
             })),
           { kind: "separator" },
-          { label: "Cerrar pestaña", icon: <IconClose />, onSelect: () => closeTab(pane) },
+          { label: "Cerrar pestaña", icon: <IconClose />, onSelect: () => requestClose(pane) },
         ],
       });
     },
-    [moveTab, closeTab],
+    [moveTab, requestClose],
   );
 
   // El título de la ventana dice qué sesión tiene delante: así se distingue en los menús.
@@ -458,7 +486,7 @@ export function App() {
           backend.windowOpen(null, null).catch((e) => setNotice(errorMessage(e)));
           break;
         case "close_tab":
-          if (pane) closeTab(pane.id);
+          if (pane) requestClose(pane.id);
           break;
         case "cycle":
           setWs((prev) => cycleTab(prev, command.delta));
@@ -478,16 +506,20 @@ export function App() {
           if (narrowRef.current) setOverlay((open) => !open);
           else setSidebarCollapsed(!collapsedRef.current);
           break;
+        case "settings":
+          setSettingsPage((open) => (open === null ? "general" : null));
+          break;
       }
     },
-    [closeTab, splitTab, setSidebarCollapsed],
+    [requestClose, splitTab, setSidebarCollapsed],
   );
 
   // En captura, para que xterm no envíe el atajo al shell remoto.
   useEffect(() => {
-    /** Con un diálogo abierto las teclas son suyas (salvo abrir otra ventana). */
+    /** Con un diálogo abierto las teclas son suyas (salvo abrir otra ventana o los ajustes). */
     const allowed = (type: Command["type"]) =>
       type === "new_window" ||
+      (type === "settings" && !document.querySelector(".modal-backdrop")) ||
       !(dialogOpenRef.current || document.querySelector(".modal-backdrop--window"));
     const onKeyDown = (e: KeyboardEvent) => {
       const command = matchCommand(e);
@@ -499,7 +531,7 @@ export function App() {
     window.addEventListener("keydown", onKeyDown, true);
     // El menú nativo (macOS) manda los suyos a la ventana que tiene el foco.
     const menu = backend.onMenuCommand((id) => {
-      if (id !== "new_tab" && id !== "new_window" && id !== "close_tab") return;
+      if (id !== "new_tab" && id !== "new_window" && id !== "close_tab" && id !== "settings") return;
       if (allowed(id)) runCommand({ type: id });
     });
     return () => {
@@ -620,7 +652,8 @@ export function App() {
         onManageTeam={() => setDialog({ kind: "team", mode: "manage" })}
         account={account}
         sync={sync}
-        onOpenAccount={() => setDialog({ kind: "account" })}
+        onOpenAccount={() => openSettings("account")}
+        onOpenSettings={() => openSettings("general")}
         onOpenAdmin={() => setDialog({ kind: "admin", tab: "users" })}
         footer={footer}
         {...hostActions}
@@ -631,7 +664,7 @@ export function App() {
         }
         onDeleteCategory={askDeleteCategory}
         keyCount={view.keys.length}
-        onOpenKeys={() => setDialog({ kind: "keys" })}
+        onOpenKeys={() => openSettings("keys")}
       />
 
       <main className="main">
@@ -649,7 +682,7 @@ export function App() {
           dropTarget={dropTarget}
           onActivate={(group, pane) => setWs((prev) => activate(prev, group, pane))}
           onFocusGroup={focusGroupById}
-          onClose={closeTab}
+          onClose={requestClose}
           onMove={(pane, place) => setWs((prev) => movePane(prev, pane, place))}
           onNewTab={(group) => setPicker({ place: { group } })}
           onTabMenu={(pane, e) => void openTabMenu(pane, e)}
@@ -712,25 +745,40 @@ export function App() {
           onClose={() => setDialog(null)}
         />
       )}
-      {dialog?.kind === "keys" && (
-        <KeysDialog
-          keys={view.keys}
-          hosts={view.hosts}
-          teamId={team?.id ?? null}
-          teamName={teamName}
-          readonly={readonly}
-          onChanged={reload}
-          onClose={() => setDialog(null)}
-        />
-      )}
-      {!locked && dialog?.kind === "account" && account && sync && (
-        <AccountDialog
-          account={account}
-          sync={sync}
-          onAccount={setAccount}
-          onSessionChanged={reloadSession}
-          onOpenAdmin={() => setDialog({ kind: "admin", tab: "users" })}
-          onClose={() => setDialog(null)}
+      {settingsPage && !locked && (
+        <Settings
+          section={settingsPage}
+          onSection={setSettingsPage}
+          onClose={() => setSettingsPage(null)}
+          about={footer}
+          keys={
+            <KeysDialog
+              keys={view.keys}
+              hosts={view.hosts}
+              teamId={team?.id ?? null}
+              teamName={teamName}
+              readonly={readonly}
+              onChanged={reload}
+              onClose={() => setSettingsPage(null)}
+            />
+          }
+          account={
+            account && sync ? (
+              <AccountDialog
+                account={account}
+                sync={sync}
+                onAccount={setAccount}
+                onSessionChanged={reloadSession}
+                onOpenAdmin={() => {
+                  setSettingsPage(null);
+                  setDialog({ kind: "admin", tab: "users" });
+                }}
+                onClose={() => setSettingsPage(null)}
+              />
+            ) : (
+              <p className="muted">Cargando la cuenta…</p>
+            )
+          }
         />
       )}
       {dialog?.kind === "admin" && account?.signed_in && account.is_server_admin && (
@@ -746,7 +794,7 @@ export function App() {
       {teamDialog?.mode === "create" && (
         <TeamCreateDialog
           signedIn={signedIn}
-          onOpenAccount={() => setDialog({ kind: "account" })}
+          onOpenAccount={() => openSettings("account")}
           onCreated={(created) => {
             if (!teamDialog.fromAdmin) selectTeam(created.id);
             closeTeamDialog();
@@ -761,7 +809,7 @@ export function App() {
           team={managedTeam}
           signedIn={signedIn}
           ownEmail={account?.email ?? null}
-          onOpenAccount={() => setDialog({ kind: "account" })}
+          onOpenAccount={() => openSettings("account")}
           onRenamed={() => void reload()}
           onDeleted={() => {
             closeTeamDialog();

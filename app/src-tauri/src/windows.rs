@@ -26,6 +26,10 @@ use crate::AppState;
 const MAX_PENDING_BYTES: usize = 8 * 1024 * 1024;
 /// A session nobody took within this time is closed.
 const ADOPT_TIMEOUT: Duration = Duration::from_secs(30);
+/// A window is shown anyway if its page has not said it is painted by then.
+const SHOW_TIMEOUT: Duration = Duration::from_millis(1500);
+/// Same as the page background, so that a window never flashes white.
+const BACKGROUND: tauri::window::Color = tauri::window::Color(0x11, 0x13, 0x18, 0xff);
 /// Height, below the top of the web content, of the area where a dropped tab
 /// joins the window: the tab bar and some slack.
 const STRIP_HEIGHT: f64 = 56.0;
@@ -413,11 +417,14 @@ pub async fn window_open(
         .title("SSHPro")
         .inner_size(size.width, size.height)
         .position(position.x, position.y)
+        .background_color(BACKGROUND)
+        .visible(false)
         .build();
     if let Err(e) = built {
         lock(&state.windows.pending).remove(&label);
         return Err(failed(e));
     }
+    show_when_ready(&app, &label);
     Ok(())
 }
 
@@ -445,6 +452,32 @@ pub fn window_send_tab(
     let _ = target.unminimize();
     let _ = target.set_focus();
     Ok(())
+}
+
+/// Windows start hidden and appear once their page has painted
+/// (`window_ready`), so that nobody sees an empty white window. This is the
+/// safety net for a page that never gets that far.
+pub fn show_when_ready(app: &AppHandle, label: &str) {
+    let app = app.clone();
+    let label = label.to_string();
+    std::thread::spawn(move || {
+        std::thread::sleep(SHOW_TIMEOUT);
+        if let Some(window) = app.get_webview_window(&label) {
+            if !window.is_visible().unwrap_or(true) {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }
+    });
+}
+
+/// The page has painted: show its window.
+#[tauri::command(rename_all = "snake_case")]
+pub fn window_ready(window: WebviewWindow) {
+    if !window.is_visible().unwrap_or(true) {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
 }
 
 #[tauri::command(rename_all = "snake_case")]

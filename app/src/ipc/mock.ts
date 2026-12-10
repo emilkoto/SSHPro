@@ -544,6 +544,7 @@ export function createMockBackend(): Backend {
       deliverTab(tab);
     },
     async windowClose() {},
+    async windowReady() {},
     tabDrag: async () => null,
     async onTabIncoming(cb) {
       const listener = (tab: unknown) => cb(tab); // propio de cada suscripción

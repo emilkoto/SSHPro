@@ -77,6 +77,8 @@ export interface Backend {
   /** Entrega una pestaña a otra ventana, que la recibe por `onTabIncoming`. */
   windowSendTab(label: string, tab: unknown): Promise<void>;
   windowClose(): Promise<void>;
+  /** La interfaz ya ha pintado: la ventana, creada oculta para no enseñar un fogonazo blanco, se muestra. */
+  windowReady(): Promise<void>;
   /**
    * Sigue a una pestaña arrastrada fuera de su barra: devuelve la ventana bajo el punto y
    * avisa (`onTabDragTarget`) a la que la recibiría. `done` termina el arrastre.

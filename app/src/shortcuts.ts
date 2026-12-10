@@ -11,8 +11,9 @@
 //   Dividir abajo         ⇧⌘D          Ctrl+Shift+E
 //   Foco a otro grupo     ⌥⌘flechas    Ctrl+Alt+flechas
 //   Barra lateral         ⌘B           Ctrl+Shift+B
+//   Ajustes               ⌘,           Ctrl+,
 //
-// En macOS, ⌘T, ⌘N y ⌘W los recoge además el menú nativo (evento `menu_command`),
+// En macOS, ⌘T, ⌘N, ⌘W y ⌘, los recoge además el menú nativo (evento `menu_command`),
 // que también tiene ⇧⌘W para cerrar la ventana.
 import type { Direction } from "./layout";
 
@@ -28,7 +29,8 @@ export type Command =
   | { type: "select"; index: number }
   | { type: "split"; dir: "row" | "column" }
   | { type: "focus"; dir: Direction }
-  | { type: "toggle_sidebar" };
+  | { type: "toggle_sidebar" }
+  | { type: "settings" };
 
 export const SHORTCUT_LABEL = isMac
   ? {
@@ -38,6 +40,7 @@ export const SHORTCUT_LABEL = isMac
       splitRight: "⌘D",
       splitDown: "⇧⌘D",
       sidebar: "⌘B",
+      settings: "⌘,",
     }
   : {
       newTab: "Ctrl+Shift+T",
@@ -46,7 +49,41 @@ export const SHORTCUT_LABEL = isMac
       splitRight: "Ctrl+Shift+D",
       splitDown: "Ctrl+Shift+E",
       sidebar: "Ctrl+Shift+B",
+      settings: "Ctrl+,",
     };
+
+export const PLATFORM = isMac ? "macOS" : "Windows / Linux";
+
+/** Todos los atajos del sistema en el que corre la app, para enseñarlos en Ajustes. */
+export const SHORTCUT_LIST: { group: string; items: { label: string; keys: string[] }[] }[] = [
+  {
+    group: "Pestañas y ventanas",
+    items: [
+      { label: "Nueva pestaña (buscar un host)", keys: [SHORTCUT_LABEL.newTab] },
+      { label: "Nueva ventana", keys: [SHORTCUT_LABEL.newWindow] },
+      { label: "Cerrar pestaña", keys: [SHORTCUT_LABEL.closeTab] },
+      ...(isMac ? [{ label: "Cerrar ventana", keys: ["⇧⌘W"] }] : []),
+      { label: "Pestaña siguiente", keys: isMac ? ["⇧⌘]", "⌃Tab"] : ["Ctrl+Tab"] },
+      { label: "Pestaña anterior", keys: isMac ? ["⇧⌘[", "⌃⇧Tab"] : ["Ctrl+Shift+Tab"] },
+      { label: "Ir a la pestaña 1…9", keys: [isMac ? "⌘1 … ⌘9" : "Alt+1 … Alt+9"] },
+    ],
+  },
+  {
+    group: "Pantalla dividida",
+    items: [
+      { label: "Poner la pestaña a la derecha", keys: [SHORTCUT_LABEL.splitRight] },
+      { label: "Poner la pestaña abajo", keys: [SHORTCUT_LABEL.splitDown] },
+      { label: "Pasar el foco a otro grupo", keys: [isMac ? "⌥⌘ + flechas" : "Ctrl+Alt + flechas"] },
+    ],
+  },
+  {
+    group: "Aplicación",
+    items: [
+      { label: "Mostrar u ocultar la barra lateral", keys: [SHORTCUT_LABEL.sidebar] },
+      { label: "Ajustes", keys: [SHORTCUT_LABEL.settings] },
+    ],
+  },
+];
 
 const ARROWS: Record<string, Direction> = {
   ArrowLeft: "left",
@@ -66,6 +103,9 @@ export function matchCommand(e: KeyboardEvent): Command | null {
   if (e.code === "Tab" && e.ctrlKey && !e.metaKey && !e.altKey) {
     return { type: "cycle", delta: e.shiftKey ? -1 : 1 };
   }
+  // Ctrl+, tampoco: es un atajo de ajustes en todas partes.
+  const mod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  if (e.code === "Comma" && mod && !e.altKey && !e.shiftKey) return { type: "settings" };
   const arrow = ARROWS[e.key];
   const n = digit(e.code);
   if (isMac) {

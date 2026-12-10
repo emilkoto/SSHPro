@@ -622,6 +622,8 @@ fn install_menu(app: &tauri::App) -> tauri::Result<()> {
     let app_menu = SubmenuBuilder::new(handle, "SSHPro")
         .about(None)
         .separator()
+        .item(&item("settings", "Ajustes…", "Cmd+,")?)
+        .separator()
         .services()
         .separator()
         .hide()
@@ -670,7 +672,7 @@ fn install_menu(app: &tauri::App) -> tauri::Result<()> {
             "close_window" => {
                 let _ = window.close();
             }
-            id @ ("new_tab" | "new_window" | "close_tab") => {
+            id @ ("new_tab" | "new_window" | "close_tab" | "settings") => {
                 let _ = app.emit_to(window.label(), "menu_command", id);
             }
             _ => {}
@@ -697,6 +699,7 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             install_menu(app)?;
+            windows::show_when_ready(app.handle(), "main");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -725,6 +728,7 @@ pub fn run() {
             windows::window_take_tab,
             windows::window_send_tab,
             windows::window_close,
+            windows::window_ready,
             windows::tab_drag,
             sftp_list,
             sftp_mkdir,

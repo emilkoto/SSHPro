@@ -15,7 +15,9 @@
         "label": "main",
         "title": "SSHPro",
         "width": 1280,
-        "height": 800
+        "height": 800,
+        "visible": false,
+        "backgroundColor": "#111318"
       }
     ],
     "security": {

@@ -7,8 +7,10 @@ import "@xterm/xterm/css/xterm.css";
 import { backend, base64ToBytes, type Id, type SessionEvent } from "../ipc";
 import { IconClose, IconSftp, IconSplitDown, IconSplitRight } from "../icons";
 import type { SplitDir } from "../layout";
+import { fontStack, useSettings, type Settings } from "../settings";
 import { SHORTCUT_LABEL } from "../shortcuts";
 import { registerPane, type PaneSnapshot } from "../tabTransfer";
+import { terminalTheme } from "../terminalThemes";
 import { useSession, type TabState } from "../useSession";
 import { ClosedBar, SessionOverlay } from "./SessionChrome";
 
@@ -39,29 +41,15 @@ type Props = {
   onConnected: () => void;
 };
 
-const THEME = {
-  background: "#101217",
-  foreground: "#dfe3ea",
-  cursor: "#4fd1a5",
-  cursorAccent: "#101217",
-  selectionBackground: "#2f5d52",
-  black: "#1b1e26",
-  red: "#f0717a",
-  green: "#6fd49b",
-  yellow: "#e6c170",
-  blue: "#6ea8f2",
-  magenta: "#c58af0",
-  cyan: "#5fcfd6",
-  white: "#cfd4de",
-  brightBlack: "#5d6577",
-  brightRed: "#ff8f97",
-  brightGreen: "#8ee6b4",
-  brightYellow: "#f3d68f",
-  brightBlue: "#93c0ff",
-  brightMagenta: "#d9a8ff",
-  brightCyan: "#85e2e8",
-  brightWhite: "#f4f6fa",
-};
+/** Opciones de xterm que salen de los ajustes; se pueden cambiar con el terminal abierto. */
+const terminalOptions = (s: Settings) => ({
+  theme: terminalTheme(s.terminalTheme).colors,
+  fontFamily: fontStack(s.terminalFont),
+  fontSize: s.fontSize,
+  cursorStyle: s.cursorStyle,
+  cursorBlink: s.cursorBlink,
+  scrollback: s.scrollback,
+});
 
 const ignore = () => {};
 
@@ -85,6 +73,9 @@ export function TerminalPane({
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const settings = useSettings();
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const serializeRef = useRef<SerializeAddon | null>(null);
   /** Solo cuenta la instantánea del montaje. */
   const adoptRef = useRef(adopt);
@@ -133,12 +124,8 @@ export function TerminalPane({
     const inherited = adoptRef.current?.session ? adoptRef.current.terminal : undefined;
     const term = new Terminal({
       ...(inherited ? { cols: inherited.cols, rows: inherited.rows } : null),
-      cursorBlink: true,
-      fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace',
-      fontSize: 13,
+      ...terminalOptions(settingsRef.current),
       lineHeight: 1.2,
-      scrollback: 10000,
-      theme: THEME,
       allowProposedApi: false,
     });
     const fitAddon = new FitAddon();
@@ -222,6 +209,15 @@ export function TerminalPane({
     [paneId, detach],
   );
 
+  // Los ajustes se aplican al momento, también a los terminales ya abiertos.
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    Object.assign(term.options, terminalOptions(settings));
+    const frame = requestAnimationFrame(fit); // otra fuente u otro tamaño: otras columnas
+    return () => cancelAnimationFrame(frame);
+  }, [settings, fit]);
+
   // Al volver a mostrarse la pestaña: reajustar (estaba oculta).
   useEffect(() => {
     if (!visible) return;
@@ -291,7 +287,10 @@ export function TerminalPane({
           <IconClose size={12} />
         </button>
       </header>
-      <div className="terminal-pane__screen">
+      <div
+        className="terminal-pane__screen"
+        style={{ background: terminalTheme(settings.terminalTheme).colors.background }}
+      >
         <div ref={containerRef} className="terminal-pane__xterm" />
 
         <SessionOverlay

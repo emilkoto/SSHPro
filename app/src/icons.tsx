@@ -231,3 +231,17 @@ export const IconWindow = (p: P) => (
     <path d="M2.25 5.75h11.5" />
   </Svg>
 );
+export const IconTerminal = IconHost;
+export const IconKeyboard = (p: P) => (
+  <Svg {...p}>
+    <rect x="1.5" y="4" width="13" height="8" rx="1.5" />
+    <path d="M4 6.5h.01M6.5 6.5h.01M9 6.5h.01M11.5 6.5h.01M4.75 9.5h6.5" />
+  </Svg>
+);
+export const IconShieldUser = (p: P) => (
+  <Svg {...p}>
+    <path d="M8 1.75l5 1.75v4c0 3.1-2.1 5.4-5 6.75-2.9-1.35-5-3.65-5-6.75v-4z" />
+    <circle cx="8" cy="6.75" r="1.5" />
+    <path d="M5.75 10.75c.5-1 1.3-1.5 2.25-1.5s1.75.5 2.25 1.5" />
+  </Svg>
+);
