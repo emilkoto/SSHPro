@@ -11,6 +11,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { t, type PlainKey } from "../i18n";
 import type { ScreenPoint } from "../ipc";
 import { IconClose, IconGrid, IconPlus, IconSftp } from "../icons";
 import {
@@ -59,15 +60,15 @@ type Props = {
   onConnected: () => void;
 };
 
-const STATE_LABEL: Record<TabState, string> = {
-  connecting: "Conectando",
-  attention: "Esperando tu respuesta",
-  connected: "Conectado",
-  closed: "Desconectado",
+const STATE_LABEL: Record<TabState, PlainKey> = {
+  connecting: "app.state.connecting",
+  attention: "app.state.attention",
+  connected: "app.state.connected",
+  closed: "app.state.closed",
 };
 
 /** Alto de la barra de pestañas de un grupo (en styles.css: `.tabbar`). */
-const BAR = 36;
+const BAR = 40;
 /** Píxeles que hay que mover el puntero para que un clic pase a ser un arrastre. */
 const DRAG_START = 6;
 /** Franja del borde de un grupo, como fracción, en la que soltar lo parte hacia ese lado. */
@@ -198,7 +199,7 @@ export function Workspace({
     return null; // sobre la barra lateral u otro sitio que no es un grupo
   };
 
-  const startDrag = (e: PointerEvent<HTMLDivElement>, pane: PaneId) => {
+  const startDrag = (e: PointerEvent<HTMLElement>, pane: PaneId) => {
     if (e.button !== 0 || (e.target as Element).closest(".tab__close")) return;
     stopDrag.current?.();
     const tab = e.currentTarget;
@@ -322,7 +323,7 @@ export function Workspace({
             className={`tabbar${unfocused ? " is-unfocused" : ""}${r.x > 0 ? " has-left" : ""}${incoming ? " is-drop-target" : ""}`}
             style={barStyle(r)}
             role="tablist"
-            aria-label="Sesiones"
+            aria-label={t("app.sessions")}
             onMouseDownCapture={() => onFocusGroup(group.id)}
           >
             {group.id === first && (
@@ -330,10 +331,10 @@ export function Workspace({
                 role="tab"
                 aria-selected={group.active === null}
                 className={`tab tab--home${group.active === null ? " is-active" : ""}`}
-                title="Todos los hosts"
+                title={t("tabs.allHosts")}
                 onClick={() => onActivate(group.id, null)}
               >
-                <IconGrid /> Hosts
+                <IconGrid /> {t("common.hosts")}
               </button>
             )}
             {group.tabs.map((id) => {
@@ -356,7 +357,7 @@ export function Workspace({
                     role="tab"
                     aria-selected={active}
                     className="tab__select"
-                    title={`${pane.title}${sftp ? " (SFTP)" : ""} — ${STATE_LABEL[pane.state]}`}
+                    title={`${pane.title}${sftp ? " (SFTP)" : ""} — ${t(STATE_LABEL[pane.state])}`}
                     onClick={() => onActivate(group.id, id)}
                   >
                     <span className={`dot dot--${pane.state}`} aria-hidden="true" />
@@ -367,12 +368,12 @@ export function Workspace({
                       </span>
                     )}
                     <span className="tab__title">{pane.title}</span>
-                    <span className="sr-only"> ({STATE_LABEL[pane.state]})</span>
+                    <span className="sr-only"> ({t(STATE_LABEL[pane.state])})</span>
                   </button>
                   <button
                     className="icon-btn tab__close"
-                    aria-label={`Cerrar ${pane.title}`}
-                    title={`Cerrar pestaña (${SHORTCUT_LABEL.closeTab})`}
+                    aria-label={t("app.closeTab", { title: pane.title })}
+                    title={t("tabs.closeHint", { shortcut: SHORTCUT_LABEL.closeTab })}
                     onClick={() => onClose(id)}
                   >
                     <IconClose size={12} />
@@ -382,13 +383,13 @@ export function Workspace({
             })}
             <button
               className="icon-btn tabbar__new"
-              aria-label="Nueva pestaña"
-              title={`Nueva pestaña: buscar un host (${SHORTCUT_LABEL.newTab})`}
+              aria-label={t("app.newTab")}
+              title={t("app.newTabHint", { shortcut: SHORTCUT_LABEL.newTab })}
               onClick={() => onNewTab(group.id)}
             >
               <IconPlus size={14} />
             </button>
-            {incoming && <div className="tabbar__drop">Suelta aquí para traer la pestaña</div>}
+            {incoming && <div className="tabbar__drop">{t("tabs.dropHere")}</div>}
           </div>
         );
       })}
@@ -429,6 +430,9 @@ export function Workspace({
           onClose: () => onClose(pane.id),
           onStateChange: (state: TabState) => onPaneState(pane.id, state),
           onConnected,
+          // La cabecera del panel se arrastra y tiene el mismo menú que su pestaña.
+          onHeadPointerDown: (e: PointerEvent) => startDrag(e as PointerEvent<HTMLElement>, pane.id),
+          onHeadMenu: (e: MouseEvent) => onTabMenu(pane.id, e),
         };
         return pane.kind === "sftp" ? (
           <SftpPane key={pane.id} {...common} />
@@ -449,7 +453,7 @@ export function Workspace({
             className={`divider divider--${d.dir}`}
             role="separator"
             aria-orientation={row ? "vertical" : "horizontal"}
-            aria-label="Redimensionar grupos"
+            aria-label={t("tabs.resize")}
             style={
               row
                 ? {
@@ -491,7 +495,7 @@ export function Workspace({
           <span className={`dot dot--${dragged.state}`} />
           <span className="tab-ghost__title">{dragged.title}</span>
           {drop?.kind === "outside" && (
-            <span className="tab-ghost__hint">Suelta para moverla a otra ventana</span>
+            <span className="tab-ghost__hint">{t("tabs.dropOutside")}</span>
           )}
         </div>
       )}

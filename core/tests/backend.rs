@@ -23,13 +23,24 @@ const BOOTSTRAP: &str = "bootstrap-token-for-tests";
 const PASSWORD: &str = "una contraseña larga";
 
 struct Server {
-    child: Child,
+    child: Option<Child>,
     url: String,
     data: TempDir,
 }
 
 impl Server {
+    /// Builds and starts the Go server, or uses the fresh one at
+    /// `SSHPRO_TEST_SERVER` (e.g. the Docker image) if that is set. An
+    /// external server must accept `BOOTSTRAP` and have no users yet, so run
+    /// one test per instance.
     fn start() -> Option<Self> {
+        if let Ok(url) = std::env::var("SSHPRO_TEST_SERVER") {
+            return Some(Self {
+                child: None,
+                url,
+                data: tempfile::tempdir().unwrap(),
+            });
+        }
         if Command::new("go").arg("version").output().is_err() {
             eprintln!("go no está instalado: se omite la prueba contra el backend");
             return None;
@@ -64,24 +75,29 @@ impl Server {
             .spawn()
             .unwrap();
         Some(Self {
-            child,
+            child: Some(child),
             url: format!("http://127.0.0.1:{port}"),
             data,
         })
     }
 
-    /// True if `needle` appears anywhere in the server's data directory.
+    /// True if `needle` appears anywhere in the server's data directory
+    /// (always false for an external server, whose data is out of reach).
     fn stores_plaintext(&self, needle: &str) -> bool {
         fn scan(dir: &Path, needle: &[u8]) -> bool {
-            std::fs::read_dir(dir).unwrap().flatten().any(|entry| {
-                let path = entry.path();
-                if path.is_dir() {
-                    scan(&path, needle)
-                } else {
-                    let bytes = std::fs::read(&path).unwrap_or_default();
-                    bytes.windows(needle.len()).any(|w| w == needle)
-                }
-            })
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|entry| {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        scan(&path, needle)
+                    } else {
+                        let bytes = std::fs::read(&path).unwrap_or_default();
+                        bytes.windows(needle.len()).any(|w| w == needle)
+                    }
+                })
         }
         scan(&self.data.path().join("data"), needle.as_bytes())
     }
@@ -89,8 +105,10 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 

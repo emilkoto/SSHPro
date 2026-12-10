@@ -11,10 +11,10 @@ import {
   leafIds,
   removeLeaf,
   setRatio,
-  splitLeaf,
+  insertBeside,
+  type Direction,
   type LayoutNode,
   type PaneId,
-  type SplitDir,
 } from "./layout";
 import type { PaneSnapshot } from "./tabTransfer";
 import type { TabState } from "./useSession";
@@ -111,17 +111,16 @@ function settle(ws: Workspace): Workspace {
   return { ...ws, layout, groups, focused };
 }
 
-const DIR: Record<Side, SplitDir> = { left: "row", right: "row", top: "column", bottom: "column" };
+const DIRECTION: Record<Side, Direction> = { left: "left", right: "right", top: "up", bottom: "down" };
 
 /** Coloca en `place` una pestaña que no está en ningún grupo; queda a la vista y con el foco. */
 function insert(ws: Workspace, pane: PaneId, place: Place): Workspace {
   if (!ws.groups.some((g) => g.id === place.group)) place = { group: ws.focused };
   if ("side" in place) {
     const group = newGroup([pane]);
-    const before = place.side === "left" || place.side === "top";
     return {
       ...ws,
-      layout: splitLeaf(ws.layout, place.group, DIR[place.side], group.id, before),
+      layout: insertBeside(ws.layout, place.group, DIRECTION[place.side], leaf(group.id)),
       groups: [...ws.groups, group],
       focused: group.id,
     };

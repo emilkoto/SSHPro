@@ -1,4 +1,4 @@
-// Árbol de distribución de una ventana: nodos divididos y hojas (grupos de pestañas).
+// Árbol de distribución de una pestaña: nodos divididos y paneles hoja.
 // Los paneles se pintan en una lista plana con posiciones absolutas calculadas
 // desde este árbol, de modo que reorganizarlo nunca desmonta un terminal.
 
@@ -23,7 +23,7 @@ export type Divider = {
 
 export type Direction = "left" | "right" | "up" | "down";
 
-/** Tamaño mínimo de una hoja en píxeles. */
+/** Tamaño mínimo de un panel en píxeles. */
 export const MIN_PANE_W = 180;
 export const MIN_PANE_H = 110;
 
@@ -35,25 +35,58 @@ export function leafIds(node: LayoutNode): PaneId[] {
   return node.kind === "leaf" ? [node.pane] : [...leafIds(node.a), ...leafIds(node.b)];
 }
 
-/**
- * Sustituye la hoja `target` por una división que la contiene junto a `added`,
- * que va después (a la derecha o debajo) o, con `before`, antes.
- */
+/** Sustituye la hoja `target` por una división que la contiene junto a `added`. */
 export function splitLeaf(
   node: LayoutNode,
   target: PaneId,
   dir: SplitDir,
   added: PaneId,
-  before = false,
+): LayoutNode {
+  return insertBeside(node, target, dir === "row" ? "right" : "down", leaf(added));
+}
+
+/**
+ * Divide la hoja `target` a partes iguales y pone el subárbol `added` en su lado `side`.
+ * `added` puede ser un panel suelto o la distribución entera de otra pestaña.
+ */
+export function insertBeside(
+  node: LayoutNode,
+  target: PaneId,
+  side: Direction,
+  added: LayoutNode,
 ): LayoutNode {
   if (node.kind === "leaf") {
     if (node.pane !== target) return node;
-    const [a, b] = before ? [leaf(added), node] : [node, leaf(added)];
-    return { kind: "split", id: `s${++splitSeq}`, dir, ratio: 0.5, a, b };
+    const dir: SplitDir = side === "left" || side === "right" ? "row" : "column";
+    const first = side === "left" || side === "up";
+    return {
+      kind: "split",
+      id: `s${++splitSeq}`,
+      dir,
+      ratio: 0.5,
+      a: first ? added : node,
+      b: first ? node : added,
+    };
   }
-  const a = splitLeaf(node.a, target, dir, added, before);
-  const b = a === node.a ? splitLeaf(node.b, target, dir, added, before) : node.b;
+  const a = insertBeside(node.a, target, side, added);
+  const b = a === node.a ? insertBeside(node.b, target, side, added) : node.b;
   return a === node.a && b === node.b ? node : { ...node, a, b };
+}
+
+/** Cambia el panel de cada hoja según `rename`; el resto del árbol queda igual. */
+export function renameLeaves(node: LayoutNode, rename: (pane: PaneId) => PaneId): LayoutNode {
+  if (node.kind === "leaf") {
+    const pane = rename(node.pane);
+    return pane === node.pane ? node : leaf(pane);
+  }
+  const a = renameLeaves(node.a, rename);
+  const b = renameLeaves(node.b, rename);
+  return a === node.a && b === node.b ? node : { ...node, a, b };
+}
+
+/** Intercambia de sitio dos paneles. */
+export function swapLeaves(node: LayoutNode, x: PaneId, y: PaneId): LayoutNode {
+  return renameLeaves(node, (pane) => (pane === x ? y : pane === y ? x : pane));
 }
 
 /** Quita una hoja; su hermana ocupa el sitio del nodo padre. null si no queda nada. */
@@ -152,4 +185,51 @@ export function neighbor(rects: Map<PaneId, Rect>, from: PaneId, dir: Direction)
     }
   }
   return best;
+}
+
+/** Rectángulo que envuelve a los paneles `ids`; null si no hay ninguno. */
+export function bounds(rects: Map<PaneId, Rect>, ids: PaneId[]): Rect | null {
+  const found = ids.flatMap((id) => rects.get(id) ?? []);
+  if (found.length === 0) return null;
+  const x = Math.min(...found.map((r) => r.x));
+  const y = Math.min(...found.map((r) => r.y));
+  return {
+    x,
+    y,
+    w: Math.max(...found.map((r) => r.x + r.w)) - x,
+    h: Math.max(...found.map((r) => r.y + r.h)) - y,
+  };
+}
+
+/** ¿Llegan los paneles `ids` al tamaño mínimo en un contenedor de `width`×`height` píxeles? */
+export function fitsMin(
+  rects: Map<PaneId, Rect>,
+  ids: PaneId[],
+  width: number,
+  height: number,
+): boolean {
+  return ids.every((id) => {
+    const r = rects.get(id);
+    // Medio píxel de margen por el redondeo de las fracciones.
+    return !r || (r.w * width >= MIN_PANE_W - 0.5 && r.h * height >= MIN_PANE_H - 0.5);
+  });
+}
+
+/** Fracción del panel, desde cada borde, que cuenta como «acoplar a ese lado». */
+export const DOCK_EDGE = 0.25;
+
+/**
+ * Zona de un panel bajo el puntero, con `u`,`v` en 0..1 dentro del panel: el rectángulo
+ * central (del 25 % al 75 % en los dos ejes) es «center»; fuera de él gana el borde más
+ * cercano. Sin centro (`center: false`) siempre gana el borde más cercano.
+ */
+export function dropZone(u: number, v: number, center: boolean): Direction | "center" {
+  const edges: [number, Direction][] = [
+    [u, "left"],
+    [1 - u, "right"],
+    [v, "up"],
+    [1 - v, "down"],
+  ];
+  const [distance, side] = edges.reduce((best, edge) => (edge[0] < best[0] ? edge : best));
+  return center && distance >= DOCK_EDGE ? "center" : side;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { backend, errorMessage, type AdminUser, type Id, type Role, type Team, type TeamGrant } from "../ipc";
-import { MIN_PASSWORD, ROLE_LABEL, generateTempPassword, validEmail } from "../account";
+import { MIN_PASSWORD, generateTempPassword, roleLabel, validEmail } from "../account";
+import { t, tRich } from "../i18n";
 import { IconCheck, IconCopy, IconRefresh, IconUser } from "../icons";
 import { CopyField } from "./CopyField";
 import { Modal } from "./Modal";
@@ -27,8 +28,8 @@ export function TempPasswordField({ value, onChange, error, disabled }: Password
 
   useEffect(() => {
     if (copied === "idle") return;
-    const t = window.setTimeout(() => setCopied("idle"), 2500);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => setCopied("idle"), 2500);
+    return () => window.clearTimeout(timer);
   }, [copied]);
 
   const copy = async () => {
@@ -45,7 +46,8 @@ export function TempPasswordField({ value, onChange, error, disabled }: Password
   return (
     <div className="field">
       <label className="field__label" htmlFor="temp-password">
-        Contraseña temporal <span className="muted">— mínimo {MIN_PASSWORD} caracteres</span>
+        {t("account.tempPassword")}{" "}
+        <span className="muted">{t("account.minChars", { min: MIN_PASSWORD })}</span>
       </label>
       <div className="temp-password">
         <input
@@ -66,17 +68,17 @@ export function TempPasswordField({ value, onChange, error, disabled }: Password
           disabled={disabled}
           onClick={() => onChange(generateTempPassword())}
         >
-          <IconRefresh /> Generar
+          <IconRefresh /> {t("admin.generate")}
         </button>
         <button type="button" className="btn" disabled={disabled || !value} onClick={() => void copy()}>
           {copied === "copied" ? <IconCheck /> : <IconCopy />}
-          {copied === "copied" ? "Copiada" : "Copiar"}
+          {copied === "copied" ? t("admin.copied") : t("common.copy")}
         </button>
       </div>
       {error && <span className="form-error">{error}</span>}
       {copied === "failed" && (
         <span className="form-error" role="alert">
-          No se pudo copiar: el texto queda seleccionado, cópialo a mano.
+          {t("admin.copyFailed")}
         </span>
       )}
     </div>
@@ -95,8 +97,7 @@ export function TeamGrantPicker({ teams, value, onChange, disabled }: PickerProp
   if (teams.length === 0) {
     return (
       <p className="muted field__hint">
-        No administras ningún team compartido. Puedes crear uno en la pestaña «Teams» y añadir
-        después a esta persona desde la gestión del team.
+        {t("admin.noAdminTeams")}
       </p>
     );
   }
@@ -123,12 +124,12 @@ export function TeamGrantPicker({ teams, value, onChange, disabled }: PickerProp
             <select
               value={role ?? "member"}
               disabled={disabled || role === undefined}
-              aria-label={`Rol en ${team.name}`}
+              aria-label={t("admin.roleIn", { team: team.name })}
               onChange={(e) => onChange({ ...value, [team.id]: e.target.value as Role })}
             >
               {ROLES.map((r) => (
                 <option key={r} value={r}>
-                  {ROLE_LABEL[r]}
+                  {roleLabel(r)}
                 </option>
               ))}
             </select>
@@ -161,9 +162,9 @@ export function UserCreateDialog({ adminTeams, onCreated, onCancel }: CreateProp
     e.preventDefault();
     if (busy) return;
     const found: typeof errors = {};
-    if (!validEmail(email)) found.email = "Escribe un correo válido.";
+    if (!validEmail(email)) found.email = t("account.invalidEmail");
     if (password.length < MIN_PASSWORD) {
-      found.password = `La contraseña temporal debe tener al menos ${MIN_PASSWORD} caracteres.`;
+      found.password = t("admin.tempPasswordTooShort", { min: MIN_PASSWORD });
     }
     setErrors(found);
     if (Object.keys(found).length > 0) return;
@@ -184,7 +185,7 @@ export function UserCreateDialog({ adminTeams, onCreated, onCancel }: CreateProp
 
   return (
     <Modal
-      title="Nuevo usuario"
+      title={t("admin.newUser")}
       icon={<IconUser size={20} />}
       onClose={() => {
         if (!busy) onCancel();
@@ -198,27 +199,26 @@ export function UserCreateDialog({ adminTeams, onCreated, onCancel }: CreateProp
             </span>
           )}
           <button type="button" className="btn" onClick={onCancel} disabled={busy}>
-            Cancelar
+            {t("common.cancel")}
           </button>
           <button type="submit" form="user-create-form" className="btn btn--primary" disabled={busy}>
-            {busy ? "Creando usuario…" : "Crear usuario"}
+            {busy ? t("admin.creatingUser") : t("admin.createUser")}
           </button>
         </>
       }
     >
       <form id="user-create-form" className="form" onSubmit={submit} noValidate>
         <p className="modal__text">
-          La persona entra con este correo y la contraseña temporal, y la app le obliga a elegir
-          la suya en el primer acceso.
+          {t("admin.createIntro")}
         </p>
         <label className="field">
-          <span className="field__label">Correo</span>
+          <span className="field__label">{t("common.email")}</span>
           <input
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             aria-invalid={Boolean(errors.email)}
-            placeholder="persona@ejemplo.net"
+            placeholder={t("members.emailPlaceholder")}
             autoComplete="off"
             autoCapitalize="off"
             spellCheck={false}
@@ -235,11 +235,11 @@ export function UserCreateDialog({ adminTeams, onCreated, onCancel }: CreateProp
             disabled={busy}
             onChange={(e) => setServerAdmin(e.target.checked)}
           />
-          Administrador del servidor
-          <span className="muted">— podrá crear y gestionar usuarios</span>
+          {t("admin.serverAdminCheck")}
+          <span className="muted">{t("admin.serverAdminCheckHint")}</span>
         </label>
         <div className="field">
-          <span className="field__label">Teams</span>
+          <span className="field__label">{t("common.teams")}</span>
           <TeamGrantPicker teams={adminTeams} value={grants} onChange={setGrants} disabled={busy} />
         </div>
       </form>
@@ -259,7 +259,7 @@ export function UserResetDialog({ user, adminTeams, onReset, onCancel }: ResetPr
   // Premarcados: los teams en los que está y que quien restablece administra.
   const [grants, setGrants] = useState<Grants>(() =>
     Object.fromEntries(
-      adminTeams.filter((t) => user.team_ids.includes(t.id)).map((t) => [t.id, "member" as Role]),
+      adminTeams.filter((team) => user.team_ids.includes(team.id)).map((team) => [team.id, "member" as Role]),
     ),
   );
   /** Su rol actual en cada team premarcado se lee del servidor antes de dejar confirmar. */
@@ -267,12 +267,12 @@ export function UserResetDialog({ user, adminTeams, onReset, onCancel }: ResetPr
   const [passwordError, setPasswordError] = useState<string | undefined>();
   const [serverError, setServerError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const adminIds = adminTeams.map((t) => t.id);
+  const adminIds = adminTeams.map((team) => team.id);
   const otherTeams = user.team_ids.filter((id) => !adminIds.includes(id)).length;
 
   useEffect(() => {
     let alive = true;
-    const current = adminTeams.filter((t) => user.team_ids.includes(t.id));
+    const current = adminTeams.filter((team) => user.team_ids.includes(team.id));
     void Promise.all(
       current.map((team) =>
         backend.teamMembers(team.id).then(
@@ -299,7 +299,7 @@ export function UserResetDialog({ user, adminTeams, onReset, onCancel }: ResetPr
     e.preventDefault();
     if (busy || rolesState === "loading") return;
     if (password.length < MIN_PASSWORD) {
-      setPasswordError(`La contraseña temporal debe tener al menos ${MIN_PASSWORD} caracteres.`);
+      setPasswordError(t("admin.tempPasswordTooShort", { min: MIN_PASSWORD }));
       return;
     }
     setPasswordError(undefined);
@@ -316,9 +316,11 @@ export function UserResetDialog({ user, adminTeams, onReset, onCancel }: ResetPr
     }
   };
 
+  const leaves = <strong>{t("admin.reset.leaves")}</strong>;
+
   return (
     <Modal
-      title="Restablecer contraseña"
+      title={t("admin.reset.title")}
       tone="danger"
       onClose={() => {
         if (!busy) onCancel();
@@ -332,7 +334,7 @@ export function UserResetDialog({ user, adminTeams, onReset, onCancel }: ResetPr
             </span>
           )}
           <button type="button" className="btn" onClick={onCancel} disabled={busy} data-autofocus>
-            Cancelar
+            {t("common.cancel")}
           </button>
           <button
             type="submit"
@@ -340,7 +342,7 @@ export function UserResetDialog({ user, adminTeams, onReset, onCancel }: ResetPr
             className="btn btn--danger"
             disabled={busy || rolesState === "loading"}
           >
-            {busy ? "Restableciendo…" : "Restablecer y borrar sus datos personales"}
+            {busy ? t("admin.reset.busy") : t("admin.reset.confirm")}
           </button>
         </>
       }
@@ -348,27 +350,19 @@ export function UserResetDialog({ user, adminTeams, onReset, onCancel }: ResetPr
       <form id="user-reset-form" className="form" onSubmit={submit} noValidate>
         <div className="alert alert--danger reset-warning" role="alert">
           <p>
-            <strong>
-              {user.email} PIERDE todos sus hosts y claves personales, para siempre.
-            </strong>
+            <strong>{t("admin.reset.loses", { email: user.email })}</strong>
           </p>
           <p>
-            Su team personal va cifrado con su contraseña: al restablecerla no se puede recuperar.
-            Además <strong>sale de todos los teams que no marques abajo</strong>
-            {otherTeams > 0 && (
-              <>
-                , incluidos {otherTeams === 1 ? "otro team" : `otros ${otherTeams} teams`} que tú
-                no administras y que no podrás devolverle
-              </>
-            )}
-            . No se puede deshacer.
+            {otherTeams > 0
+              ? tRich("admin.reset.bodyOthers", { count: otherTeams, leaves })
+              : tRich("admin.reset.body", { leaves })}
           </p>
         </div>
         <TempPasswordField value={password} onChange={setPassword} error={passwordError} disabled={busy} />
         <div className="field">
           <span className="field__label">
-            Teams que conserva{" "}
-            {rolesState === "loading" && <span className="muted">— leyendo sus roles actuales…</span>}
+            {t("admin.reset.teamsKept")}{" "}
+            {rolesState === "loading" && <span className="muted">{t("admin.reset.readingRoles")}</span>}
           </span>
           <TeamGrantPicker
             teams={adminTeams}
@@ -378,7 +372,7 @@ export function UserResetDialog({ user, adminTeams, onReset, onCancel }: ResetPr
           />
           {rolesState === "partial" && (
             <span className="form-error" role="alert">
-              No se pudo leer su rol actual en algún team: revisa los roles antes de continuar.
+              {t("admin.reset.partial")}
             </span>
           )}
         </div>
@@ -391,32 +385,30 @@ export function UserResetDialog({ user, adminTeams, onReset, onCancel }: ResetPr
 export function HandoverDialog({ handover, onDone }: { handover: Handover; onDone: () => void }) {
   return (
     <Modal
-      title={handover.reset ? "Contraseña restablecida" : "Usuario creado"}
+      title={handover.reset ? t("admin.handover.titleReset") : t("admin.handover.titleCreated")}
       icon={<IconCheck size={20} />}
       onClose={() => {}}
       width={520}
       footer={
         <button type="button" className="btn btn--primary" onClick={onDone}>
-          Hecho, ya la he entregado
+          {t("admin.handover.done")}
         </button>
       }
     >
       <div className="account">
         <p className="modal__text">
-          Entrega estos datos a la persona por un canal seguro. Al entrar, la app le pedirá que
-          elija su propia contraseña.
+          {t("admin.handover.intro")}
         </p>
         <dl className="facts account__facts">
-          <dt>Correo</dt>
+          <dt>{t("common.email")}</dt>
           <dd>{handover.email}</dd>
         </dl>
         <div className="field">
-          <span className="field__label">Contraseña temporal</span>
-          <CopyField value={handover.password} label="Contraseña temporal" />
+          <span className="field__label">{t("account.tempPassword")}</span>
+          <CopyField value={handover.password} label={t("account.tempPassword")} />
         </div>
         <p className="alert alert--warn">
-          <strong>La contraseña temporal no se volverá a mostrar.</strong> Si se pierde antes del
-          primer acceso, tendrás que restablecerla.
+          <strong>{t("admin.handover.warningLead")}</strong> {t("admin.handover.warningBody")}
         </p>
       </div>
     </Modal>

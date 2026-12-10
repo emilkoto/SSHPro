@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { backend, errorMessage, type AccountState } from "../ipc";
 import { MIN_PASSWORD, validEmail } from "../account";
+import { t } from "../i18n";
 import { IconUser } from "../icons";
 import { Modal } from "./Modal";
 import { ServerList } from "./ServerList";
@@ -42,14 +43,14 @@ export function AccountSignedOut({ account, onAccount, onSignedIn, onRegistered,
     e.preventDefault();
     if (busy || noServers) return;
     const found: Errors = {};
-    if (!validEmail(email)) found.email = "Escribe un correo válido.";
+    if (!validEmail(email)) found.email = t("account.invalidEmail");
     if (password.length < MIN_PASSWORD) {
-      found.password = `La contraseña debe tener al menos ${MIN_PASSWORD} caracteres.`;
+      found.password = t("account.passwordTooShort", { min: MIN_PASSWORD });
     }
     if (register && !found.password && repeat !== password) {
-      found.repeat = "Las contraseñas no coinciden.";
+      found.repeat = t("account.passwordsMismatch");
     }
-    if (register && !code.trim()) found.code = "Escribe el código de arranque del servidor.";
+    if (register && !code.trim()) found.code = t("account.bootstrapCodeRequired");
     setErrors(found);
     if (Object.keys(found).length > 0) return;
 
@@ -75,7 +76,7 @@ export function AccountSignedOut({ account, onAccount, onSignedIn, onRegistered,
 
   return (
     <Modal
-      title="Cuenta"
+      title={t("common.account")}
       icon={<IconUser size={20} />}
       // Mientras se crea la cuenta no se puede cerrar: se perdería la clave de recuperación.
       onClose={() => {
@@ -90,39 +91,38 @@ export function AccountSignedOut({ account, onAccount, onSignedIn, onRegistered,
             </span>
           )}
           <button type="button" className="btn" onClick={onClose} disabled={busy}>
-            Cerrar
+            {t("common.close")}
           </button>
           <button
             type="submit"
             form="account-form"
             className="btn btn--primary"
             disabled={busy || noServers}
-            title={noServers ? "Añade antes un servidor" : undefined}
+            title={noServers ? t("account.addServerFirst") : undefined}
           >
             {busy
               ? register
-                ? "Creando administrador…"
-                : "Iniciando sesión…"
+                ? t("account.creatingAdmin")
+                : t("account.signingIn")
               : register
-                ? "Crear primer administrador"
-                : "Iniciar sesión"}
+                ? t("account.createFirstAdmin")
+                : t("common.signIn")}
           </button>
         </>
       }
     >
       <div className="account">
         <p className="modal__text">
-          Sin cuenta, todo se queda en este equipo. Con una cuenta, tus hosts y claves se cifran y
-          se sincronizan con tus otros equipos y con tus teams.
+          {t("account.intro")}
         </p>
 
         <ServerList servers={account.servers} disabled={busy} onChanged={onAccount} />
 
-        <div className="segmented" role="tablist" aria-label="Cuenta">
+        <div className="segmented" role="tablist" aria-label={t("common.account")}>
           {(
             [
-              ["login", "Iniciar sesión"],
-              ["register", "Configurar servidor nuevo"],
+              ["login", t("common.signIn")],
+              ["register", t("account.tabRegister")],
             ] as const
           ).map(([value, label]) => (
             <button
@@ -142,18 +142,15 @@ export function AccountSignedOut({ account, onAccount, onSignedIn, onRegistered,
         <form id="account-form" className="form" onSubmit={submit} noValidate>
           {register ? (
             <p className="alert alert--warn">
-              <strong>Solo para estrenar un servidor.</strong> Aquí se crea su primer
-              administrador, con el código de arranque. Si tu servidor ya funciona, la cuenta te
-              la da tu administrador: usa «Iniciar sesión».
+              <strong>{t("account.registerWarningLead")}</strong> {t("account.registerWarningBody")}
             </p>
           ) : (
             <p className="muted field__hint">
-              La cuenta te la da el administrador de tu servidor, con una contraseña temporal que
-              cambiarás la primera vez que entres.
+              {t("account.loginHint")}
             </p>
           )}
           <label className="field">
-            <span className="field__label">Correo</span>
+            <span className="field__label">{t("common.email")}</span>
             <input
               type="email"
               value={email}
@@ -170,8 +167,8 @@ export function AccountSignedOut({ account, onAccount, onSignedIn, onRegistered,
           <div className={register ? "form__grid" : "form"}>
             <label className="field">
               <span className="field__label">
-                Contraseña{" "}
-                {register && <span className="muted">— mínimo {MIN_PASSWORD} caracteres</span>}
+                {t("common.password")}{" "}
+                {register && <span className="muted">{t("account.minChars", { min: MIN_PASSWORD })}</span>}
               </span>
               <input
                 type="password"
@@ -185,7 +182,7 @@ export function AccountSignedOut({ account, onAccount, onSignedIn, onRegistered,
             </label>
             {register && (
               <label className="field">
-                <span className="field__label">Repetir contraseña</span>
+                <span className="field__label">{t("account.repeatPassword")}</span>
                 <input
                   type="password"
                   value={repeat}
@@ -201,8 +198,8 @@ export function AccountSignedOut({ account, onAccount, onSignedIn, onRegistered,
           {register && (
             <label className="field">
               <span className="field__label">
-                Código de arranque del servidor{" "}
-                <span className="muted">— lo muestra el servidor al instalarlo</span>
+                {t("account.bootstrapCode")}{" "}
+                <span className="muted">{t("account.bootstrapCodeHint")}</span>
               </span>
               <input
                 value={code}
@@ -219,8 +216,8 @@ export function AccountSignedOut({ account, onAccount, onSignedIn, onRegistered,
           )}
           <p className="muted field__hint">
             {register
-              ? "Lo que tienes ahora en este equipo se sube tal cual a tu team personal."
-              : "Lo que tienes ahora en este equipo pasa al team personal de la cuenta."}
+              ? t("account.localDataRegister")
+              : t("account.localDataLogin")}
           </p>
         </form>
       </div>

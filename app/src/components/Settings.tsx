@@ -1,6 +1,7 @@
 // Página de ajustes: ocupa la ventana, con las secciones a la izquierda.
 // "Claves SSH" y "Cuenta" son los mismos diálogos de siempre, pintados en línea.
 import { useEffect, type ReactNode } from "react";
+import { getLanguage, t, tRich, type PlainKey } from "../i18n";
 import {
   IconClose,
   IconKey,
@@ -20,8 +21,9 @@ import {
   useSettings,
   type CursorStyle,
 } from "../settings";
-import { PLATFORM, SHORTCUT_LIST } from "../shortcuts";
+import { isMac, SHORTCUT_LABEL } from "../shortcuts";
 import { TERMINAL_THEMES, terminalTheme, type TerminalTheme } from "../terminalThemes";
+import { LanguageSetting } from "./LanguageSwitcher";
 import { ModalEmbed } from "./Modal";
 
 export type SettingsSection = "general" | "terminal" | "shortcuts" | "keys" | "account";
@@ -35,21 +37,68 @@ type Props = {
   account: ReactNode;
   /** "SSHPro 0.1.0 · núcleo 0.1.0". */
   about: string;
+  /** Exportar e importar la bóveda. */
+  onOpenBackup: () => void;
 };
 
-const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
-  { id: "general", label: "General", icon: <IconSettings /> },
-  { id: "terminal", label: "Terminal", icon: <IconTerminal /> },
-  { id: "shortcuts", label: "Atajos", icon: <IconKeyboard /> },
-  { id: "keys", label: "Claves SSH", icon: <IconKey /> },
-  { id: "account", label: "Cuenta", icon: <IconUser /> },
+const SECTIONS: { id: SettingsSection; label: PlainKey; icon: ReactNode }[] = [
+  { id: "general", label: "settings.general", icon: <IconSettings /> },
+  { id: "terminal", label: "settings.terminal", icon: <IconTerminal /> },
+  { id: "shortcuts", label: "settings.shortcuts", icon: <IconKeyboard /> },
+  { id: "keys", label: "settings.keys", icon: <IconKey /> },
+  { id: "account", label: "settings.account", icon: <IconUser /> },
 ];
 
-const CURSORS: { id: CursorStyle; label: string }[] = [
-  { id: "block", label: "Bloque" },
-  { id: "bar", label: "Barra" },
-  { id: "underline", label: "Subrayado" },
+const CURSORS: { id: CursorStyle; label: PlainKey }[] = [
+  { id: "block", label: "settings.cursor.block" },
+  { id: "bar", label: "settings.cursor.bar" },
+  { id: "underline", label: "settings.cursor.underline" },
 ];
+
+const PLATFORM = isMac ? "macOS" : "Windows / Linux";
+
+/** Los atajos del sistema en el que corre la app. Una combinación vacía no existe en él. */
+const shortcutList = (): { group: PlainKey; items: { label: PlainKey; keys: string[] }[] }[] => {
+  const arrows = t("shortcuts.arrows");
+  return [
+    {
+      group: "shortcuts.group.tabs",
+      items: [
+        { label: "shortcuts.newTab", keys: [SHORTCUT_LABEL.newTab] },
+        { label: "shortcuts.newWindow", keys: [SHORTCUT_LABEL.newWindow] },
+        { label: "shortcuts.closeTab", keys: [SHORTCUT_LABEL.closeTab] },
+        { label: "shortcuts.closeWindow", keys: isMac ? ["⇧⌘W"] : [] },
+        { label: "shortcuts.nextTab", keys: isMac ? ["⇧⌘]", "⌃Tab"] : ["Ctrl+Tab"] },
+        { label: "shortcuts.prevTab", keys: isMac ? ["⇧⌘[", "⌃⇧Tab"] : ["Ctrl+Shift+Tab"] },
+        { label: "shortcuts.selectTab", keys: [isMac ? "⌘1 … ⌘9" : "Alt+1 … Alt+9"] },
+      ],
+    },
+    {
+      group: "shortcuts.group.split",
+      items: [
+        { label: "shortcuts.splitRight", keys: [SHORTCUT_LABEL.splitRight] },
+        { label: "shortcuts.splitDown", keys: [SHORTCUT_LABEL.splitDown] },
+        { label: "shortcuts.focus", keys: [isMac ? `⌥⌘ + ${arrows}` : `Ctrl+Alt + ${arrows}`] },
+      ],
+    },
+    {
+      group: "shortcuts.group.terminal",
+      items: [
+        { label: "shortcuts.copy", keys: [SHORTCUT_LABEL.copy] },
+        { label: "shortcuts.paste", keys: [SHORTCUT_LABEL.paste] },
+        { label: "shortcuts.selectAll", keys: [SHORTCUT_LABEL.selectAll] },
+        { label: "shortcuts.clear", keys: SHORTCUT_LABEL.clear ? [SHORTCUT_LABEL.clear] : [] },
+      ],
+    },
+    {
+      group: "shortcuts.group.app",
+      items: [
+        { label: "shortcuts.sidebar", keys: [SHORTCUT_LABEL.sidebar] },
+        { label: "shortcuts.settings", keys: [SHORTCUT_LABEL.settings] },
+      ],
+    },
+  ];
+};
 
 function Row({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
@@ -123,12 +172,14 @@ function ThemeCard({
           <span className="theme-card__cursor" style={{ background: c.cursor }} />
         </span>
       </span>
-      <span className="theme-card__name">{theme.name}</span>
+      <span className="theme-card__name">
+        {theme.id === "light" ? t("settings.theme.light") : theme.name}
+      </span>
     </button>
   );
 }
 
-export function Settings({ section, onSection, onClose, keys, account, about }: Props) {
+export function Settings({ section, onSection, onClose, keys, account, about, onOpenBackup }: Props) {
   const settings = useSettings();
 
   // Escape cierra la página, salvo que lo haya atendido algo de dentro (un diálogo, un campo).
@@ -148,10 +199,10 @@ export function Settings({ section, onSection, onClose, keys, account, about }: 
   return (
     // `modal-backdrop--window` solo marca que hay algo cubriendo la ventana: los atajos
     // de pestañas y el foco de los terminales lo respetan.
-    <div className="settings modal-backdrop--window" role="dialog" aria-label="Ajustes">
+    <div className="settings modal-backdrop--window" role="dialog" aria-label={t("settings.title")}>
       <aside className="settings__nav">
-        <h1 className="settings__heading">Ajustes</h1>
-        <nav aria-label="Secciones de ajustes">
+        <h1 className="settings__heading">{t("settings.title")}</h1>
+        <nav aria-label={t("settings.sections")}>
           {SECTIONS.map((s) => (
             <button
               key={s.id}
@@ -160,7 +211,7 @@ export function Settings({ section, onSection, onClose, keys, account, about }: 
               onClick={() => onSection(s.id)}
             >
               {s.icon}
-              {s.label}
+              {t(s.label)}
             </button>
           ))}
         </nav>
@@ -170,8 +221,8 @@ export function Settings({ section, onSection, onClose, keys, account, about }: 
       <main className="settings__main">
         <button
           className="icon-btn settings__close"
-          title="Cerrar los ajustes (Esc)"
-          aria-label="Cerrar los ajustes"
+          title={t("settings.closeHint")}
+          aria-label={t("settings.close")}
           onClick={onClose}
         >
           <IconClose />
@@ -180,36 +231,37 @@ export function Settings({ section, onSection, onClose, keys, account, about }: 
         <div className="settings__content">
           {section === "general" && (
             <>
-              <h2 className="settings__title">General</h2>
+              <h2 className="settings__title">{t("settings.general")}</h2>
               <div className="settings__group">
-                <Row
-                  title="Confirmar al cerrar una pestaña conectada"
-                  hint="Evita cortar una sesión por un atajo pulsado sin querer."
-                >
+                <Row title={t("language.label")} hint={t("settings.language.hint")}>
+                  <LanguageSetting />
+                </Row>
+              </div>
+              <div className="settings__group">
+                <Row title={t("settings.confirmClose")} hint={t("settings.confirmClose.hint")}>
                   <Switch
                     checked={settings.confirmClose}
-                    label="Confirmar al cerrar una pestaña conectada"
+                    label={t("settings.confirmClose")}
                     onChange={(confirmClose) => updateSettings({ confirmClose })}
                   />
                 </Row>
-                <Row
-                  title="Barra lateral recogida"
-                  hint="Deja solo la tira de iconos. En una ventana estrecha se recoge sola."
-                >
+                <Row title={t("settings.sidebar")} hint={t("settings.sidebar.hint")}>
                   <Switch
                     checked={settings.sidebarCollapsed}
-                    label="Barra lateral recogida"
+                    label={t("settings.sidebar")}
                     onChange={(sidebarCollapsed) => updateSettings({ sidebarCollapsed })}
                   />
                 </Row>
               </div>
               <div className="settings__group">
-                <Row
-                  title="Restablecer los ajustes"
-                  hint="Vuelve a los valores iniciales. No toca hosts, claves ni la cuenta."
-                >
+                <Row title={t("settings.backup")} hint={t("sidebar.backupTitle")}>
+                  <button className="btn" onClick={onOpenBackup}>
+                    {t("settings.backup.button")}
+                  </button>
+                </Row>
+                <Row title={t("settings.reset")} hint={t("settings.reset.hint")}>
                   <button className="btn" onClick={resetSettings}>
-                    Restablecer
+                    {t("settings.reset.button")}
                   </button>
                 </Row>
               </div>
@@ -218,8 +270,8 @@ export function Settings({ section, onSection, onClose, keys, account, about }: 
 
           {section === "terminal" && (
             <>
-              <h2 className="settings__title">Terminal</h2>
-              <h3 className="settings__subtitle">Tema</h3>
+              <h2 className="settings__title">{t("settings.terminal")}</h2>
+              <h3 className="settings__subtitle">{t("settings.theme")}</h3>
               <div className="theme-grid">
                 {TERMINAL_THEMES.map((t) => (
                   <ThemeCard
@@ -232,38 +284,38 @@ export function Settings({ section, onSection, onClose, keys, account, about }: 
                 ))}
               </div>
 
-              <h3 className="settings__subtitle">Texto y cursor</h3>
+              <h3 className="settings__subtitle">{t("settings.text")}</h3>
               <div className="settings__group">
-                <Row title="Fuente" hint="Si no está instalada se usa la del sistema.">
+                <Row title={t("settings.font")} hint={t("settings.font.hint")}>
                   <select
                     className="select"
-                    aria-label="Fuente del terminal"
+                    aria-label={t("settings.font")}
                     value={settings.terminalFont}
                     onChange={(e) => updateSettings({ terminalFont: e.target.value })}
                   >
                     {TERMINAL_FONTS.map((f) => (
                       <option key={f.id} value={f.id}>
-                        {f.label}
+                        {f.id === "system" ? t("settings.font.system") : f.label}
                       </option>
                     ))}
                   </select>
                 </Row>
-                <Row title="Tamaño del texto">
+                <Row title={t("settings.fontSize")}>
                   <div className="stepper">
                     <button
                       className="btn btn--sm"
-                      aria-label="Texto más pequeño"
+                      aria-label={t("settings.fontSize.smaller")}
                       disabled={settings.fontSize <= FONT_SIZE.min}
                       onClick={() => updateSettings({ fontSize: settings.fontSize - 1 })}
                     >
                       −
                     </button>
                     <span className="stepper__value" aria-live="polite">
-                      {settings.fontSize} px
+                      {t("settings.fontSize.value", { size: settings.fontSize })}
                     </span>
                     <button
                       className="btn btn--sm"
-                      aria-label="Texto más grande"
+                      aria-label={t("settings.fontSize.larger")}
                       disabled={settings.fontSize >= FONT_SIZE.max}
                       onClick={() => updateSettings({ fontSize: settings.fontSize + 1 })}
                     >
@@ -274,13 +326,13 @@ export function Settings({ section, onSection, onClose, keys, account, about }: 
                         className="btn btn--sm btn--ghost"
                         onClick={() => updateSettings({ fontSize: DEFAULT_SETTINGS.fontSize })}
                       >
-                        {DEFAULT_SETTINGS.fontSize} px
+                        {t("settings.fontSize.value", { size: DEFAULT_SETTINGS.fontSize })}
                       </button>
                     )}
                   </div>
                 </Row>
-                <Row title="Forma del cursor">
-                  <div className="segmented" role="group" aria-label="Forma del cursor">
+                <Row title={t("settings.cursor")}>
+                  <div className="segmented" role="group" aria-label={t("settings.cursor")}>
                     {CURSORS.map((c) => (
                       <button
                         key={c.id}
@@ -288,28 +340,28 @@ export function Settings({ section, onSection, onClose, keys, account, about }: 
                         aria-pressed={settings.cursorStyle === c.id}
                         onClick={() => updateSettings({ cursorStyle: c.id })}
                       >
-                        {c.label}
+                        {t(c.label)}
                       </button>
                     ))}
                   </div>
                 </Row>
-                <Row title="Cursor parpadeante">
+                <Row title={t("settings.cursorBlink")}>
                   <Switch
                     checked={settings.cursorBlink}
-                    label="Cursor parpadeante"
+                    label={t("settings.cursorBlink")}
                     onChange={(cursorBlink) => updateSettings({ cursorBlink })}
                   />
                 </Row>
-                <Row title="Historial" hint="Líneas que guarda cada terminal para volver atrás.">
+                <Row title={t("settings.scrollback")} hint={t("settings.scrollback.hint")}>
                   <select
                     className="select"
-                    aria-label="Líneas de historial"
+                    aria-label={t("settings.scrollback")}
                     value={settings.scrollback}
                     onChange={(e) => updateSettings({ scrollback: Number(e.target.value) })}
                   >
                     {SCROLLBACK_CHOICES.map((n) => (
                       <option key={n} value={n}>
-                        {n.toLocaleString("es")} líneas
+                        {t("settings.scrollback.lines", { lines: n.toLocaleString(getLanguage()) })}
                       </option>
                     ))}
                   </select>
@@ -320,22 +372,23 @@ export function Settings({ section, onSection, onClose, keys, account, about }: 
 
           {section === "shortcuts" && (
             <>
-              <h2 className="settings__title">Atajos de teclado</h2>
+              <h2 className="settings__title">{t("settings.shortcuts.title")}</h2>
               <p className="settings__lead">
-                Atajos para <strong>{PLATFORM}</strong>, el sistema en el que corre la app.
-                {" "}Las combinaciones de Ctrl con una letra sola llegan siempre al servidor.
+                {tRich("settings.shortcuts.lead", { platform: <strong>{PLATFORM}</strong> })}
               </p>
-              {SHORTCUT_LIST.map((group) => (
+              {shortcutList().map((group) => (
                 <div key={group.group}>
-                  <h3 className="settings__subtitle">{group.group}</h3>
+                  <h3 className="settings__subtitle">{t(group.group)}</h3>
                   <div className="settings__group">
-                    {group.items.map((item) => (
+                    {group.items
+                      .filter((item) => item.keys.length > 0)
+                      .map((item) => (
                       <div key={item.label} className="setting">
-                        <div className="setting__title">{item.label}</div>
+                        <div className="setting__title">{t(item.label)}</div>
                         <div className="setting__control">
                           {item.keys.map((k, i) => (
                             <span key={k} className="keys">
-                              {i > 0 && <span className="keys__or">o</span>}
+                              {i > 0 && <span className="keys__or">{t("settings.shortcuts.or")}</span>}
                               <kbd>{k}</kbd>
                             </span>
                           ))}

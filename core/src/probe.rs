@@ -8,6 +8,7 @@ use tokio::net::TcpStream;
 use tokio::time::timeout;
 
 use crate::error::{CoreError, Result};
+use crate::i18n::tr;
 use crate::model::Endpoint;
 
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -71,7 +72,7 @@ async fn connect_with_timeout(
     {
         Ok(Ok(stream)) => Ok(stream),
         Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => Err("tiempo de espera agotado".to_string()),
+        Err(_) => Err(tr("tiempo de espera agotado", "timed out").to_string()),
     }
 }
 

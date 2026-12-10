@@ -1,29 +1,38 @@
 import { useState, type FormEvent } from "react";
 import { backend, errorMessage, type Host, type Id, type SshKey } from "../ipc";
-import { IconEdit, IconKey, IconPlus, IconTrash } from "../icons";
+import { getLanguage, t, tRich } from "../i18n";
+import { IconEdit, IconKey, IconPlus, IconTrash, IconUpload } from "../icons";
+import { CopyField } from "./CopyField";
+import { KeyGenerateForm, KeyPasteForm } from "./KeyForms";
 import { Modal } from "./Modal";
 
 type Props = {
   keys: SshKey[];
   hosts: Host[];
-  /** Team donde se importan las claves nuevas (null = personal). */
+  /** Team donde se guardan las claves nuevas (null = personal). */
   teamId: Id | null;
   /** Nombre del team; null si solo hay uno. */
   teamName: string | null;
-  /** Team de solo lectura: sin importar, renombrar ni eliminar. */
+  /** Team de solo lectura: sin añadir, renombrar ni eliminar. */
   readonly: boolean;
   /** Algo cambió en el núcleo: volver a pedir la bóveda. */
   onChanged: () => Promise<void> | void;
   onClose: () => void;
 };
 
-type RowMode = { id: Id; kind: "rename" | "delete" } | null;
+type RowMode = { id: Id; kind: "rename" | "delete" | "public" } | null;
+/** Lista, formulario de pegar o de generar, o la clave recién generada. */
+type View = { kind: "list" } | { kind: "paste" } | { kind: "generate" } | { kind: "created"; key: SshKey };
+
+const LIST: View = { kind: "list" };
 
 export function KeysDialog({ keys, hosts, teamId, teamName, readonly, onChanged, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<RowMode>(null);
   const [name, setName] = useState("");
+  const [publicKey, setPublicKey] = useState("");
+  const [view, setView] = useState<View>(LIST);
 
   const usedBy = (id: Id) => hosts.filter((h) => h.auth.type === "key" && h.auth.key_id === id);
 
@@ -46,7 +55,7 @@ export function KeysDialog({ keys, hosts, teamId, teamName, readonly, onChanged,
     e.preventDefault();
     const next = name.trim();
     if (!next) {
-      setError("El nombre es obligatorio.");
+      setError(t("validation.nameRequired"));
       return;
     }
     if (next === key.name) {
@@ -56,15 +65,121 @@ export function KeysDialog({ keys, hosts, teamId, teamName, readonly, onChanged,
     void run(() => backend.keyRename(key.id, next));
   };
 
-  const sorted = [...keys].sort((a, b) => a.name.localeCompare(b.name, "es"));
+  const submitPublic = (e: FormEvent, key: SshKey) => {
+    e.preventDefault();
+    const line = publicKey.trim();
+    if (!line) {
+      setError(t("keys.publicRequired"));
+      return;
+    }
+    void run(() => backend.keySetPublic(key.id, line));
+  };
+
+  const open = (next: View) => {
+    setError(null);
+    setMode(null);
+    setView(next);
+  };
+
+  const title = teamName ? `${t("common.sshKeys")} · ${teamName}` : t("common.sshKeys");
+  const formProps = { teamId, busy, onBusy: setBusy };
+
+  if (view.kind === "paste" || view.kind === "generate") {
+    const generating = view.kind === "generate";
+    return (
+      <Modal
+        key={view.kind}
+        title={generating ? t("keys.generateTitle") : t("keys.pasteTitle")}
+        icon={<IconKey size={20} />}
+        onClose={() => {
+          if (!busy) open(LIST);
+        }}
+        width={generating ? 560 : 620}
+        footer={
+          <>
+            <button type="button" className="btn" disabled={busy} onClick={() => open(LIST)}>
+              {t("common.cancel")}
+            </button>
+            <button type="submit" form="key-form" className="btn btn--primary" disabled={busy}>
+              {generating
+                ? busy
+                  ? t("keys.generating")
+                  : t("keys.generateTitle")
+                : busy
+                  ? t("common.saving")
+                  : t("keys.saveKey")}
+            </button>
+          </>
+        }
+      >
+        {generating ? (
+          <KeyGenerateForm
+            {...formProps}
+            formId="key-form"
+            onDone={(key) => {
+              void onChanged();
+              setView({ kind: "created", key });
+            }}
+          />
+        ) : (
+          <KeyPasteForm
+            {...formProps}
+            formId="key-form"
+            onDone={() => {
+              void onChanged();
+              setView(LIST);
+            }}
+          />
+        )}
+      </Modal>
+    );
+  }
+
+  if (view.kind === "created") {
+    const key = view.key;
+    return (
+      <Modal
+        key="created"
+        title={t("keys.createdTitle")}
+        icon={<IconKey size={20} />}
+        onClose={() => open(LIST)}
+        width={620}
+        footer={
+          <button className="btn btn--primary" onClick={() => open(LIST)} data-autofocus>
+            {t("keys.done")}
+          </button>
+        }
+      >
+        <div className="form">
+          <p className="modal__text">
+            {tRich("keys.createdText", {
+              name: <strong>{key.name}</strong>,
+              file: <code className="mono">~/.ssh/authorized_keys</code>,
+            })}
+          </p>
+          {key.public_key && (
+            <CopyField value={key.public_key} label={t("keys.publicKeyOf", { name: key.name })} compact />
+          )}
+          <p className="muted field__hint mono">
+            {key.key_type ?? t("keys.unknownType")}
+            {key.fingerprint ? ` · ${key.fingerprint}` : ""}
+          </p>
+          <p className="muted field__hint">{t("keys.copyLater")}</p>
+        </div>
+      </Modal>
+    );
+  }
+
+  const sorted = [...keys].sort((a, b) => a.name.localeCompare(b.name, getLanguage()));
 
   return (
     <Modal
-      title={teamName ? `Claves SSH · ${teamName}` : "Claves SSH"}
+      key="list"
+      title={title}
       icon={<IconKey size={20} />}
       // Escape cancela primero la edición en curso.
       onClose={() => (mode ? setMode(null) : onClose())}
-      width={620}
+      width={700}
       footer={
         <>
           {error && (
@@ -73,32 +188,44 @@ export function KeysDialog({ keys, hosts, teamId, teamName, readonly, onChanged,
             </span>
           )}
           {!readonly && (
-            <button
-              className="btn btn--primary"
-              disabled={busy}
-              onClick={() => void run(() => backend.keyImport(teamId))}
-              data-autofocus
-            >
-              <IconPlus /> Importar clave…
-            </button>
+            <>
+              <button
+                className="btn"
+                disabled={busy}
+                title={t("keys.importFileTitle")}
+                onClick={() => void run(() => backend.keyImport(teamId))}
+              >
+                <IconUpload /> {t("keys.importFile")}
+              </button>
+              <button className="btn" disabled={busy} onClick={() => open({ kind: "paste" })}>
+                <IconPlus /> {t("keys.paste")}
+              </button>
+              <button
+                className="btn btn--primary"
+                disabled={busy}
+                onClick={() => open({ kind: "generate" })}
+                data-autofocus
+              >
+                <IconKey /> {t("keys.generate")}
+              </button>
+            </>
           )}
           <button className="btn" onClick={onClose}>
-            Cerrar
+            {t("common.close")}
           </button>
         </>
       }
     >
       <p className="modal__text keys__intro">
-        Las claves privadas se guardan cifradas dentro de la app; su contenido nunca se muestra
-        aquí.{" "}
-        {teamName && `Estas son las del team ${teamName}: las pueden usar todos sus miembros.`}
-        {readonly && " Es un team de solo lectura: no puedes cambiarlas."}
+        {t("keys.intro")}{" "}
+        {teamName && t("keys.introTeam", { team: teamName })}
+        {readonly && " " + t("keys.introReadonly")}
       </p>
       {sorted.length === 0 ? (
         <p className="keys__empty">
           {readonly
-            ? "Este team no tiene claves."
-            : "Todavía no hay claves. Importa una para usarla en tus hosts."}
+            ? t("keys.emptyReadonly")
+            : t("keys.empty")}
         </p>
       ) : (
         <ul className="keys">
@@ -106,58 +233,116 @@ export function KeysDialog({ keys, hosts, teamId, teamName, readonly, onChanged,
             const users = usedBy(key.id);
             const inUse = users.length > 0;
             const usersText = users.map((h) => h.name).join(", ");
+            const rowMode = mode?.id === key.id ? mode.kind : null;
             return (
               <li key={key.id} className="keys__item">
                 <div className="keys__main">
-                  {mode?.id === key.id && mode.kind === "rename" ? (
+                  {rowMode === "rename" ? (
                     <form className="form keys__rename" onSubmit={(e) => submitRename(e, key)}>
                       <input
                         value={name}
                         onChange={(e) => setName(e.target.value)}
-                        aria-label={`Nuevo nombre de ${key.name}`}
+                        aria-label={t("keys.newNameAria", { name: key.name })}
                         autoComplete="off"
                         spellCheck={false}
                         autoFocus
                         onFocus={(e) => e.target.select()}
                       />
                       <button type="submit" className="btn btn--sm btn--primary" disabled={busy}>
-                        Guardar
+                        {t("common.save")}
                       </button>
                       <button type="button" className="btn btn--sm" onClick={() => setMode(null)}>
-                        Cancelar
+                        {t("common.cancel")}
                       </button>
                     </form>
                   ) : (
                     <div className="keys__name">{key.name}</div>
                   )}
                   <div className="keys__meta mono">
-                    {key.key_type ?? "tipo desconocido"}
+                    {key.key_type ?? t("keys.unknownType")}
                     {" · "}
-                    {key.fingerprint ?? "huella no disponible sin la passphrase"}
+                    {key.fingerprint ?? t("keys.noFingerprint")}
                   </div>
                   <div className="keys__badges">
-                    {key.encrypted && <span className="tag">protegida con passphrase</span>}
+                    {key.encrypted && <span className="tag">{t("keys.tagEncrypted")}</span>}
                     {key.passphrase_saved && (
-                      <span className="tag tag--accent">passphrase guardada</span>
+                      <span className="tag tag--accent">{t("keys.tagPassphraseSaved")}</span>
                     )}
                     <span className="tag" title={usersText || undefined}>
-                      {inUse
-                        ? `usada por ${users.length} ${users.length === 1 ? "host" : "hosts"}`
-                        : "sin usar"}
+                      {inUse ? t("keys.usedBy", { count: users.length }) : t("keys.unused")}
                     </span>
                   </div>
-                  {mode?.id === key.id && mode.kind === "delete" && (
+                  {key.public_key !== null ? (
+                    <CopyField
+                      value={key.public_key}
+                      label={t("keys.publicKeyOf", { name: key.name })}
+                      compact
+                    />
+                  ) : rowMode === "public" ? (
+                    <form className="form keys__public" onSubmit={(e) => submitPublic(e, key)}>
+                      <textarea
+                        className="mono key-text"
+                        rows={3}
+                        value={publicKey}
+                        onChange={(e) => setPublicKey(e.target.value)}
+                        placeholder={t("keys.publicPlaceholder")}
+                        aria-label={t("keys.publicKeyOf", { name: key.name })}
+                        autoComplete="off"
+                        autoCapitalize="off"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        autoFocus
+                      />
+                      <div className="keys__public-actions">
+                        <button type="button" className="btn btn--sm" onClick={() => setMode(null)}>
+                          {t("common.cancel")}
+                        </button>
+                        <button type="submit" className="btn btn--sm btn--primary" disabled={busy}>
+                          {t("keys.savePublic")}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div className="keys__nopublic">
+                      <span className="muted">{t("keys.noPublic")}</span>
+                      {!readonly && (
+                        <button
+                          className="btn btn--sm"
+                          onClick={() => {
+                            setPublicKey("");
+                            setError(null);
+                            setMode({ id: key.id, kind: "public" });
+                          }}
+                        >
+                          <IconPlus /> {t("keys.addPublic")}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {rowMode === "delete" && (
                     <div className="keys__confirm" role="alert">
-                      <span>¿Eliminar «{key.name}»? No se puede deshacer.</span>
+                      <div className="keys__confirm-text">
+                        <span>{t("keys.deleteConfirm", { name: key.name })}</span>
+                        {inUse && (
+                          <>
+                            <span>{t("keys.deleteInUse", { count: users.length })}</span>
+                            <ul className="keys__users">
+                              {users.map((h) => (
+                                <li key={h.id}>{h.name}</li>
+                              ))}
+                            </ul>
+                          </>
+                        )}
+                      </div>
                       <button className="btn btn--sm" onClick={() => setMode(null)} autoFocus>
-                        Cancelar
+                        {t("common.cancel")}
                       </button>
                       <button
                         className="btn btn--sm btn--danger"
                         disabled={busy}
                         onClick={() => void run(() => backend.keyDelete(key.id))}
                       >
-                        Eliminar
+                        {t("common.delete")}
                       </button>
                     </div>
                   )}
@@ -169,15 +354,15 @@ export function KeysDialog({ keys, hosts, teamId, teamName, readonly, onChanged,
                       disabled={busy}
                       onClick={() => void run(() => backend.keyForgetPassphrase(key.id))}
                     >
-                      Olvidar passphrase
+                      {t("keys.forgetPassphrase")}
                     </button>
                   )}
                   {!readonly && (
                     <>
                       <button
                         className="icon-btn"
-                        title="Renombrar"
-                        aria-label={`Renombrar ${key.name}`}
+                        title={t("common.rename")}
+                        aria-label={t("keys.renameAria", { name: key.name })}
                         onClick={() => {
                           setName(key.name);
                           setError(null);
@@ -188,17 +373,8 @@ export function KeysDialog({ keys, hosts, teamId, teamName, readonly, onChanged,
                       </button>
                       <button
                         className="icon-btn icon-btn--danger"
-                        title={
-                          inUse
-                            ? `No se puede eliminar: la usan ${usersText}`
-                            : "Eliminar"
-                        }
-                        aria-label={
-                          inUse
-                            ? `Eliminar ${key.name} (no disponible: la usan ${usersText})`
-                            : `Eliminar ${key.name}`
-                        }
-                        disabled={inUse}
+                        title={inUse ? t("keys.deleteInUseTitle", { hosts: usersText }) : t("common.delete")}
+                        aria-label={t("keys.deleteAria", { name: key.name })}
                         onClick={() => {
                           setError(null);
                           setMode({ id: key.id, kind: "delete" });

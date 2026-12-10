@@ -28,7 +28,20 @@ export type SshKey = {
   fingerprint: string | null;
   encrypted: boolean;
   passphrase_saved: boolean;
+  /** Línea OpenSSH ("ssh-ed25519 AAAA… comentario"); null si no se conoce. */
+  public_key: string | null;
 };
+
+export type KeyAlgorithm =
+  | "ed25519" // recomendada
+  | "ecdsa-p256"
+  | "ecdsa-p384"
+  | "ecdsa-p521"
+  | "rsa-3072"
+  | "rsa-4096";
+
+export type ImportSummary = { categories: number; hosts: number; keys: number };
+export type Language = "es" | "en";
 
 export type Host = {
   id: Id;
@@ -41,11 +54,16 @@ export type Host = {
   tags: string[];
   notes: string;
   password_saved: boolean;
+  /** Segundos Unix de la última conexión desde este equipo (no se sincroniza). */
+  last_connected: number | null;
 };
 
 export type EndpointInput = Omit<Endpoint, "id"> & { id?: Id };
 
-export type HostInput = Omit<Host, "id" | "team_id" | "password_saved" | "endpoints"> & {
+export type HostInput = Omit<
+  Host,
+  "id" | "team_id" | "password_saved" | "last_connected" | "endpoints"
+> & {
   id?: Id;
   /** Solo al crear; por defecto el team personal. */
   team_id?: Id;
@@ -203,3 +221,18 @@ export type WindowInfo = { label: string; title: string; current: boolean };
 export type ScreenPoint = { x: number; y: number };
 /** Ventana bajo un punto; `strip`: el punto cae en su barra de título o de pestañas. */
 export type WindowHit = { label: string; current: boolean; strip: boolean };
+/** Panel local: `path` canónico de este equipo; `parent` es null en una raíz. */
+export type LocalListing = { path: string; parent: string | null; entries: FileEntry[] };
+
+export type UpdateInfo = {
+  /** Versión disponible, p. ej. "0.2.0". */
+  version: string;
+  current_version: string;
+  notes: string | null;
+  /** ISO 8601. */
+  date: string | null;
+};
+
+export type UpdateEvent =
+  | { type: "progress"; downloaded: number; total: number | null } // bytes
+  | { type: "installing" };

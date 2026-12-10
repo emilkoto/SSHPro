@@ -8,6 +8,8 @@ use sshpro_crypto::KdfParams;
 use uuid::Uuid;
 
 use crate::error::{CoreError, Result};
+use crate::i18n::tr;
+use crate::trf;
 
 pub use reqwest::Method;
 
@@ -59,7 +61,11 @@ impl Kdf {
     pub fn to_params(&self) -> Result<KdfParams> {
         if self.algorithm != "argon2id" {
             return Err(CoreError::Crypto(
-                "el servidor pide un algoritmo desconocido".into(),
+                tr(
+                    "el servidor pide un algoritmo desconocido",
+                    "the server asks for an unknown algorithm",
+                )
+                .into(),
             ));
         }
         Ok(KdfParams {
@@ -210,7 +216,12 @@ struct ErrorBody {
 /// slash.
 pub fn normalize_server(url: &str) -> Result<String> {
     let trimmed = url.trim().trim_end_matches('/');
-    let invalid = || CoreError::Invalid(format!("La URL del servidor no es válida: {url}"));
+    let invalid = || {
+        CoreError::Invalid(trf!(
+            "La URL del servidor no es válida: {url}",
+            "The server URL is not valid: {url}"
+        ))
+    };
     let parsed = reqwest::Url::parse(trimmed).map_err(|_| invalid())?;
     let scheme_ok = matches!(parsed.scheme(), "http" | "https");
     let plain = parsed.path() == "/" && parsed.query().is_none() && parsed.fragment().is_none();
@@ -248,15 +259,21 @@ impl Client {
             .await
             .map_err(network)?;
         if !response.status().is_success() {
-            return Err(CoreError::Network(format!(
+            return Err(CoreError::Network(trf!(
                 "el servidor respondió {}",
+                "the server answered {}",
                 response.status().as_u16()
             )));
         }
-        let health: Health = response
-            .json()
-            .await
-            .map_err(|_| CoreError::Network("la respuesta no es de un servidor SSHPro".into()))?;
+        let health: Health = response.json().await.map_err(|_| {
+            CoreError::Network(
+                tr(
+                    "la respuesta no es de un servidor SSHPro",
+                    "the response is not from an SSHPro server",
+                )
+                .into(),
+            )
+        })?;
         Ok(health.version)
     }
 
@@ -292,48 +309,106 @@ impl Client {
             });
         }
         let payload: &[u8] = if bytes.is_empty() { b"null" } else { &bytes };
-        serde_json::from_slice(payload)
-            .map_err(|e| CoreError::Network(format!("respuesta inesperada del servidor ({e})")))
+        serde_json::from_slice(payload).map_err(|e| {
+            CoreError::Network(trf!(
+                "respuesta inesperada del servidor ({e})",
+                "unexpected response from the server ({e})"
+            ))
+        })
     }
 }
 
 fn network(e: reqwest::Error) -> CoreError {
     let reason = if e.is_timeout() {
-        "tiempo de espera agotado".to_string()
+        tr("tiempo de espera agotado", "timed out").to_string()
     } else if e.is_connect() {
-        "no hay conexión con el servidor".to_string()
+        tr(
+            "no hay conexión con el servidor",
+            "no connection to the server",
+        )
+        .to_string()
     } else {
         e.without_url().to_string()
     };
     CoreError::Network(reason)
 }
 
-/// Spanish text for the errors a user can actually run into.
+/// Text for the errors a user can actually run into, in the current language.
 fn user_message(status: u16, code: &str, message: &str) -> String {
     let known = match code {
-        "invalid_credentials" => "Correo o contraseña incorrectos",
-        "invalid_invite" => "La invitación no es válida, ya se usó o ha caducado",
-        "email_taken" => "Ya existe una cuenta con ese correo",
-        "user_not_found" => "No existe ningún usuario con ese correo en el servidor",
-        "already_member" => "Ese usuario ya es miembro del team",
-        "admin_required" => "Solo los administradores del team pueden hacer esto",
-        "personal_team" => "Eso no se puede hacer en el team personal",
-        "last_admin" => "Debe quedar al menos un administrador",
-        "server_admin_required" => "Solo un administrador del servidor puede hacer esto",
-        "account_disabled" => "Esta cuenta está desactivada; habla con tu administrador",
-        "cannot_modify_self" => "No puedes hacer esto sobre tu propia cuenta",
-        "password_change_required" => "Antes tienes que elegir tu contraseña",
-        "stale_base_seq" => "El team cambió mientras tanto; vuelve a intentarlo",
+        "invalid_credentials" => tr("Correo o contraseña incorrectos", "Wrong email or password"),
+        "invalid_invite" => tr(
+            "La invitación no es válida, ya se usó o ha caducado",
+            "The invitation is not valid, was already used or has expired",
+        ),
+        "email_taken" => tr(
+            "Ya existe una cuenta con ese correo",
+            "An account with that email already exists",
+        ),
+        "user_not_found" => tr(
+            "No existe ningún usuario con ese correo en el servidor",
+            "There is no user with that email on the server",
+        ),
+        "already_member" => tr(
+            "Ese usuario ya es miembro del team",
+            "That user is already a member of the team",
+        ),
+        "admin_required" => tr(
+            "Solo los administradores del team pueden hacer esto",
+            "Only team admins can do this",
+        ),
+        "personal_team" => tr(
+            "Eso no se puede hacer en el team personal",
+            "That cannot be done in the personal team",
+        ),
+        "last_admin" => tr(
+            "Debe quedar al menos un administrador",
+            "At least one admin must remain",
+        ),
+        "server_admin_required" => tr(
+            "Solo un administrador del servidor puede hacer esto",
+            "Only a server admin can do this",
+        ),
+        "account_disabled" => tr(
+            "Esta cuenta está desactivada; habla con tu administrador",
+            "This account is disabled; contact your administrator",
+        ),
+        "cannot_modify_self" => tr(
+            "No puedes hacer esto sobre tu propia cuenta",
+            "You cannot do this to your own account",
+        ),
+        "password_change_required" => tr(
+            "Antes tienes que elegir tu contraseña",
+            "You have to choose your password first",
+        ),
+        "stale_base_seq" => tr(
+            "El team cambió mientras tanto; vuelve a intentarlo",
+            "The team changed in the meantime; try again",
+        ),
         _ => "",
     };
     if !known.is_empty() {
         return known.to_string();
     }
     match status {
-        429 => "Demasiados intentos; espera un momento y vuelve a probar".to_string(),
-        403 => "No tienes permiso para hacer esto".to_string(),
-        400 => format!("El servidor rechazó la petición: {message}"),
-        _ => format!("Error del servidor ({status}): {message}"),
+        429 => tr(
+            "Demasiados intentos; espera un momento y vuelve a probar",
+            "Too many attempts; wait a moment and try again",
+        )
+        .to_string(),
+        403 => tr(
+            "No tienes permiso para hacer esto",
+            "You do not have permission to do this",
+        )
+        .to_string(),
+        400 => trf!(
+            "El servidor rechazó la petición: {message}",
+            "The server rejected the request: {message}"
+        ),
+        _ => trf!(
+            "Error del servidor ({status}): {message}",
+            "Server error ({status}): {message}"
+        ),
     }
 }
 

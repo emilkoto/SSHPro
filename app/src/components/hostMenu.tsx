@@ -1,14 +1,28 @@
-import type { Host, Id } from "../ipc";
-import { IconEdit, IconPlug, IconSftp, IconSplitRight, IconTrash } from "../icons";
+import type { Host, Id, Team } from "../ipc";
+import {
+  IconCopy,
+  IconEdit,
+  IconPlug,
+  IconSftp,
+  IconSplitRight,
+  IconTrash,
+  IconUsers,
+} from "../icons";
+import { t } from "../i18n";
 import type { MenuItem } from "./ContextMenu";
 
 export type HostActions = {
   onOpenHost: (host: Host, endpointId: Id | null) => void;
   /** Abre el explorador de archivos (SFTP) del host en una pestaña nueva. */
   onOpenSftp: (host: Host, endpointId: Id | null) => void;
-  /** Sin estas dos acciones (team de solo lectura) el menú solo ofrece conectar. */
+  /** Sin estas acciones (team de solo lectura) el menú solo ofrece conectar. */
   onEditHost?: (host: Host) => void;
   onDeleteHost?: (host: Host) => void;
+  onDuplicateHost?: (host: Host) => void;
+  /** «Publicar en un team…»: solo se ofrece si `publishTeams` tiene alguno distinto del del host. */
+  onPublishHost?: (host: Host) => void;
+  /** Teams donde se puede escribir. */
+  publishTeams?: Team[];
   /** Solo cuando hay una pestaña de terminal activa donde dividir. */
   onOpenHostInSplit?: (host: Host) => void;
 };
@@ -22,13 +36,13 @@ export function endpointText(e: { label: string; address: string; port: number }
 export function connectMenuItems(host: Host, a: HostActions): MenuItem[] {
   const items: MenuItem[] = [
     {
-      label: host.endpoints.length > 1 ? "Conectar (automático)" : "Conectar",
+      label: host.endpoints.length > 1 ? t("menu.connectAuto") : t("menu.connect"),
       icon: <IconPlug />,
       onSelect: () => a.onOpenHost(host, null),
     },
   ];
   if (host.endpoints.length > 1) {
-    items.push({ kind: "heading", label: "Conectar por…" });
+    items.push({ kind: "heading", label: t("menu.connectVia") });
     for (const e of host.endpoints) {
       items.push({ label: endpointText(e), onSelect: () => a.onOpenHost(host, e.id) });
     }
@@ -40,22 +54,33 @@ export function hostMenuItems(host: Host, a: HostActions): MenuItem[] {
   const split = a.onOpenHostInSplit;
   const edit = a.onEditHost;
   const remove = a.onDeleteHost;
+  const duplicate = a.onDuplicateHost;
+  const publish =
+    a.onPublishHost && a.publishTeams?.some((team) => team.id !== host.team_id)
+      ? a.onPublishHost
+      : undefined;
   return [
     ...connectMenuItems(host, a),
     ...(split
       ? [
           {
-            label: "Abrir en panel dividido",
+            label: t("menu.openInSplit"),
             icon: <IconSplitRight />,
             onSelect: () => split(host),
           },
         ]
       : []),
-    { label: "Abrir SFTP", icon: <IconSftp />, onSelect: () => a.onOpenSftp(host, null) },
-    ...(edit || remove ? [{ kind: "separator" } as const] : []),
-    ...(edit ? [{ label: "Editar…", icon: <IconEdit />, onSelect: () => edit(host) }] : []),
+    { label: t("menu.openSftp"), icon: <IconSftp />, onSelect: () => a.onOpenSftp(host, null) },
+    ...(edit || remove || duplicate || publish ? [{ kind: "separator" } as const] : []),
+    ...(edit ? [{ label: t("menu.edit"), icon: <IconEdit />, onSelect: () => edit(host) }] : []),
+    ...(duplicate
+      ? [{ label: t("menu.duplicate"), icon: <IconCopy />, onSelect: () => duplicate(host) }]
+      : []),
+    ...(publish
+      ? [{ label: t("menu.publish"), icon: <IconUsers />, onSelect: () => publish(host) }]
+      : []),
     ...(remove
-      ? [{ label: "Eliminar…", icon: <IconTrash />, danger: true, onSelect: () => remove(host) }]
+      ? [{ label: t("common.deleteEllipsis"), icon: <IconTrash />, danger: true, onSelect: () => remove(host) }]
       : []),
   ];
 }

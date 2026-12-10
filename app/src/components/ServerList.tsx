@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { backend, errorMessage, type AccountState } from "../ipc";
 import { isInsecureUrl, parseServerUrl } from "../account";
+import { t } from "../i18n";
 import { IconDown, IconPlus, IconTrash, IconUp } from "../icons";
 
 type Props = {
@@ -39,11 +40,11 @@ export function ServerList({ servers, disabled, onChanged }: Props) {
     if (locked) return;
     const url = parseServerUrl(draft);
     if (!url) {
-      setError("Escribe una URL completa que empiece por https:// o http://.");
+      setError(t("servers.errorUrl"));
       return;
     }
     if (servers.includes(url)) {
-      setError("Ese servidor ya está en la lista.");
+      setError(t("servers.errorDuplicate"));
       return;
     }
     if (await save([...servers, url])) setDraft("");
@@ -69,10 +70,10 @@ export function ServerList({ servers, disabled, onChanged }: Props) {
   return (
     <fieldset className="servers">
       <legend>
-        Servidores <span className="muted">— se prueban por orden</span>
+        {t("servers.legend")} <span className="muted">{t("servers.legendHint")}</span>
       </legend>
       {servers.length === 0 && (
-        <p className="muted servers__empty">Añade la URL de tu servidor SSHPro para usar una cuenta.</p>
+        <p className="muted servers__empty">{t("servers.empty")}</p>
       )}
       <ul className="servers__list">
         {servers.map((url, i) => {
@@ -82,8 +83,8 @@ export function ServerList({ servers, disabled, onChanged }: Props) {
               <span className="endpoints__prio">{i + 1}</span>
               <span className="servers__main">
                 <span className="servers__url mono">{url}</span>
-                {isInsecureUrl(url) && <span className="tag tag--warn">sin cifrar</span>}
-                {c?.state === "ok" && <span className="servers__ok">Responde · versión {c.version}</span>}
+                {isInsecureUrl(url) && <span className="tag tag--warn">{t("servers.unencrypted")}</span>}
+                {c?.state === "ok" && <span className="servers__ok">{t("servers.ok", { version: c.version })}</span>}
                 {c?.state === "error" && (
                   <span className="form-error" role="alert">
                     {c.error}
@@ -96,14 +97,14 @@ export function ServerList({ servers, disabled, onChanged }: Props) {
                 disabled={c?.state === "checking"}
                 onClick={() => void check(url)}
               >
-                {c?.state === "checking" ? "Probando…" : "Probar"}
+                {c?.state === "checking" ? t("servers.testing") : t("servers.test")}
               </button>
               <span className="endpoints__btns">
                 <button
                   type="button"
                   className="icon-btn"
-                  aria-label={`Subir ${url}`}
-                  title="Subir preferencia"
+                  aria-label={t("servers.moveUpAria", { url })}
+                  title={t("servers.moveUp")}
                   disabled={locked || i === 0}
                   onClick={() => move(i, -1)}
                 >
@@ -112,8 +113,8 @@ export function ServerList({ servers, disabled, onChanged }: Props) {
                 <button
                   type="button"
                   className="icon-btn"
-                  aria-label={`Bajar ${url}`}
-                  title="Bajar preferencia"
+                  aria-label={t("servers.moveDownAria", { url })}
+                  title={t("servers.moveDown")}
                   disabled={locked || i === servers.length - 1}
                   onClick={() => move(i, 1)}
                 >
@@ -122,8 +123,8 @@ export function ServerList({ servers, disabled, onChanged }: Props) {
                 <button
                   type="button"
                   className="icon-btn icon-btn--danger"
-                  aria-label={`Quitar ${url}`}
-                  title="Quitar"
+                  aria-label={t("servers.removeAria", { url })}
+                  title={t("common.remove")}
                   disabled={locked}
                   onClick={() => void save(servers.filter((s) => s !== url))}
                 >
@@ -136,8 +137,7 @@ export function ServerList({ servers, disabled, onChanged }: Props) {
       </ul>
       {servers.some(isInsecureUrl) && (
         <p className="alert alert--warn" role="note">
-          <strong>Conexión sin cifrar.</strong> Las URL que empiezan por http:// envían el tráfico sin
-          cifrado de transporte: úsalas solo dentro de la VPN.
+          <strong>{t("servers.insecureTitle")}</strong> {t("servers.insecureBody")}
         </p>
       )}
       <form className="form servers__add" onSubmit={add} noValidate>
@@ -147,8 +147,8 @@ export function ServerList({ servers, disabled, onChanged }: Props) {
             setDraft(e.target.value);
             setError(null);
           }}
-          placeholder="https://sshpro.ejemplo.net"
-          aria-label="URL de un servidor nuevo"
+          placeholder={t("servers.placeholder")}
+          aria-label={t("servers.newAria")}
           aria-invalid={Boolean(error)}
           autoComplete="off"
           autoCapitalize="off"
@@ -156,7 +156,7 @@ export function ServerList({ servers, disabled, onChanged }: Props) {
           className="mono"
         />
         <button type="submit" className="btn" disabled={locked || !draft.trim()}>
-          <IconPlus /> Añadir
+          <IconPlus /> {t("common.add")}
         </button>
       </form>
       {error && (

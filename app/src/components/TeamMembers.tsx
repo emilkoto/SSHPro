@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { backend, errorMessage, type Member, type Role, type Team } from "../ipc";
-import { ROLE_LABEL, formatDate, sameEmail, validEmail } from "../account";
+import { formatDate, roleLabel, sameEmail, validEmail } from "../account";
+import { t, tRich } from "../i18n";
 import { IconPlus } from "../icons";
 
 const ROLES: Role[] = ["member", "readonly", "admin"];
@@ -67,7 +68,7 @@ export function TeamMembers({ team, ownEmail }: { team: Team; ownEmail: string |
     if (adding) return;
     const address = email.trim();
     if (!validEmail(address)) {
-      setAddError("Escribe un correo válido.");
+      setAddError(t("account.invalidEmail"));
       return;
     }
     setAdding(true);
@@ -85,16 +86,16 @@ export function TeamMembers({ team, ownEmail }: { team: Team; ownEmail: string |
 
   return (
     <section className="account__section">
-      <h3>Miembros</h3>
+      <h3>{t("members.heading")}</h3>
       {loadError ? (
         <div className="alert alert--danger members__error" role="alert">
-          <span>No se pudieron cargar los miembros: {loadError}</span>
+          <span>{t("members.loadError", { error: loadError })}</span>
           <button type="button" className="btn btn--sm" onClick={() => void load()}>
-            Reintentar
+            {t("common.retry")}
           </button>
         </div>
       ) : members === null ? (
-        <p className="muted">Cargando miembros…</p>
+        <p className="muted">{t("members.loading")}</p>
       ) : (
         <ul className="keys">
           {members.map((m) => {
@@ -106,9 +107,9 @@ export function TeamMembers({ team, ownEmail }: { team: Team; ownEmail: string |
                 <div className="keys__main">
                   <div className="keys__name">
                     {m.email}
-                    {self && <span className="muted"> (tú)</span>}
+                    {self && <span className="muted"> {t("members.you")}</span>}
                   </div>
-                  <div className="keys__meta mono" title="Huella de su clave pública">
+                  <div className="keys__meta mono" title={t("members.fingerprintTitle")}>
                     {m.key_fingerprint}
                   </div>
                 </div>
@@ -119,13 +120,13 @@ export function TeamMembers({ team, ownEmail }: { team: Team; ownEmail: string |
                         className="select select--sm"
                         value={m.role}
                         disabled={working !== null}
-                        aria-label={`Rol de ${m.email}`}
-                        title="Cambiar rol"
+                        aria-label={t("members.roleOf", { email: m.email })}
+                        title={t("members.changeRole")}
                         onChange={(e) => void changeRole(m, e.target.value as Role)}
                       >
                         {ROLES.map((r) => (
                           <option key={r} value={r}>
-                            {ROLE_LABEL[r]}
+                            {roleLabel(r)}
                           </option>
                         ))}
                       </select>
@@ -138,31 +139,24 @@ export function TeamMembers({ team, ownEmail }: { team: Team; ownEmail: string |
                           setConfirming(m.user_id);
                         }}
                       >
-                        Quitar del team
+                        {t("members.removeFromTeam")}
                       </button>
                     </span>
                   ) : (
                     <span className={`tag${m.role === "admin" ? " tag--accent" : ""}`}>
-                      {ROLE_LABEL[m.role]}
+                      {roleLabel(m.role)}
                     </span>
                   )}
                   <span className="muted members__date">
-                    {busy === "role" ? "Cambiando rol…" : `desde el ${formatDate(m.added_at)}`}
+                    {busy === "role" ? t("members.changingRole") : t("members.since", { date: formatDate(m.added_at) })}
                   </span>
                 </div>
                 {confirming === m.user_id && (
                   <div className="keys__confirm members__confirm" role="alert">
                     {busy === "remove" ? (
-                      <span role="status">
-                        Quitando a {m.email} y rotando la clave del team… Puede tardar un momento:
-                        no cierres la app.
-                      </span>
+                      <span role="status">{t("members.removingBusy", { email: m.email })}</span>
                     ) : (
-                      <span>
-                        ¿Quitar a <strong>{m.email}</strong>? Dejará de ver este team. Para que no
-                        pueda leer lo que se guarde después, se rota la clave del team y se
-                        vuelven a cifrar sus hosts y claves: puede tardar un momento.
-                      </span>
+                      <span>{tRich("members.removeConfirm", { email: <strong>{m.email}</strong> })}</span>
                     )}
                     <button
                       type="button"
@@ -170,7 +164,7 @@ export function TeamMembers({ team, ownEmail }: { team: Team; ownEmail: string |
                       disabled={busy === "remove"}
                       onClick={() => setConfirming(null)}
                     >
-                      Cancelar
+                      {t("common.cancel")}
                     </button>
                     <button
                       type="button"
@@ -178,7 +172,7 @@ export function TeamMembers({ team, ownEmail }: { team: Team; ownEmail: string |
                       disabled={working !== null}
                       onClick={() => void remove(m)}
                     >
-                      {busy === "remove" ? "Quitando…" : "Quitar del team"}
+                      {busy === "remove" ? t("members.removing") : t("members.removeFromTeam")}
                     </button>
                   </div>
                 )}
@@ -194,8 +188,7 @@ export function TeamMembers({ team, ownEmail }: { team: Team; ownEmail: string |
       )}
       {members !== null && (
         <p className="muted field__hint">
-          Antes de fiarte de un miembro nuevo, compara su huella con la que él ve en su diálogo de
-          cuenta.
+          {t("members.fingerprintHint")}
         </p>
       )}
 
@@ -208,22 +201,22 @@ export function TeamMembers({ team, ownEmail }: { team: Team; ownEmail: string |
               setEmail(e.target.value);
               setAddError(null);
             }}
-            placeholder="persona@ejemplo.net"
-            aria-label="Correo del nuevo miembro"
+            placeholder={t("members.emailPlaceholder")}
+            aria-label={t("members.newEmailLabel")}
             aria-invalid={Boolean(addError)}
             autoComplete="off"
             autoCapitalize="off"
             spellCheck={false}
           />
-          <select value={role} onChange={(e) => setRole(e.target.value as Role)} aria-label="Rol">
+          <select value={role} onChange={(e) => setRole(e.target.value as Role)} aria-label={t("members.role")}>
             {ROLES.map((r) => (
               <option key={r} value={r}>
-                {ROLE_LABEL[r]}
+                {roleLabel(r)}
               </option>
             ))}
           </select>
           <button type="submit" className="btn" disabled={adding || !email.trim()}>
-            <IconPlus /> {adding ? "Añadiendo…" : "Añadir"}
+            <IconPlus /> {adding ? t("members.adding") : t("common.add")}
           </button>
         </form>
       )}
@@ -234,7 +227,7 @@ export function TeamMembers({ team, ownEmail }: { team: Team; ownEmail: string |
       )}
       {!canAdd && !team.personal && (
         <p className="muted field__hint">
-          Solo los administradores del team pueden añadir o quitar miembros y cambiar roles.
+          {t("members.adminsOnly")}
         </p>
       )}
     </section>

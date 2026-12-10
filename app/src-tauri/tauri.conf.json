@@ -37,5 +37,13 @@
     "macOS": {
       "signingIdentity": "-"
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIxNEY1NjYyQjRCREY2NDQKUldSRTlyMjBZbFpQSVdDMXdkUGFnSzJMcEpUS0tDK0tGRlpwUlVkcFI3WkdJZENBTXFtVk9ZM04K",
+      "endpoints": [],
+      "dangerousInsecureTransportProtocol": true,
+      "requireSignedVersion": true
+    }
   }
 }

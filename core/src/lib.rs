@@ -9,7 +9,9 @@
 //! metadata, not private keys or passwords.
 
 pub mod error;
+pub mod i18n;
 pub mod keys;
+pub mod local;
 pub mod model;
 pub mod probe;
 pub mod remote;
@@ -18,6 +20,7 @@ pub mod session;
 pub mod sftp;
 pub mod store;
 pub mod sync;
+pub mod transfer;
 
 pub use error::{CoreError, Result};
 

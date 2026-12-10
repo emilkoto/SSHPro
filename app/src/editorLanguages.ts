@@ -2,6 +2,7 @@
 // dinámico) para que ni el paquete principal ni el del editor carguen con todos.
 import { StreamLanguage, type StreamParser } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
+import { t } from "./i18n";
 
 export type EditorLanguage = {
   id: string;
@@ -39,7 +40,9 @@ const LANGUAGES = {
   nginx: { id: "nginx", label: "nginx", load: () => legacy(import("@codemirror/legacy-modes/mode/nginx"), "nginx") },
   properties: {
     id: "properties",
-    label: "Propiedades",
+    get label() {
+      return t("editor.lang.properties");
+    },
     load: () => legacy(import("@codemirror/legacy-modes/mode/properties"), "properties"),
   },
   toml: { id: "toml", label: "TOML", load: () => legacy(import("@codemirror/legacy-modes/mode/toml"), "toml") },

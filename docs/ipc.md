@@ -140,6 +140,7 @@ La app puede tener varias ventanas (la primera es `main`; las demás, `w1`, `w2`
 | `window_take_tab` | — | `unknown \| null` — la pestaña con la que se abrió esta ventana, una sola vez |
 | `window_send_tab` | `{ label: string; tab: unknown }` | `void` — la ventana `label` la recibe por el evento `tab_incoming` |
 | `window_close` | — | `void` — cierra la ventana que llama |
+| `window_ready` | — | `void` — la interfaz ya ha pintado: se muestra la ventana |
 | `tab_drag` | `{ x: number; y: number; done: boolean }` | `WindowHit \| null` |
 
 ```ts
@@ -159,9 +160,11 @@ Reglas:
 - El contenido de `tab` es cosa de la interfaz (el panel, el id de su sesión, la pantalla serializada del terminal): el núcleo solo lo transporta.
 - `tab_drag` sigue a una pestaña arrastrada fuera de su barra: devuelve la ventana que hay bajo el punto y emite a todas las ventanas el evento `tab_drag_target` (`string | null`: etiqueta de la ventana que la recibiría). Con `done: true` termina el arrastre (`tab_drag_target` vuelve a `null`).
 
+- Las ventanas se crean ocultas y con el color de fondo de la interfaz, para no enseñar un fogonazo blanco; cada una se muestra al recibir `window_ready` de su página (o, si no llega, pasados 1,5 s).
+
 ### Menú nativo (macOS)
 
-La barra de menús tiene «Nueva pestaña» (⌘T), «Nueva ventana» (⌘N), «Cerrar pestaña» (⌘W) y «Cerrar ventana» (⇧⌘W). Los tres primeros llegan a la ventana con el foco como evento `menu_command`, con el id `"new_tab"`, `"new_window"` o `"close_tab"`; cerrar la ventana lo hace el propio núcleo. En Windows y Linux no hay menú: los atajos (`app/src/shortcuts.ts`) los atiende la interfaz.
+La barra de menús tiene «Ajustes…» (⌘,), «Nueva pestaña» (⌘T), «Nueva ventana» (⌘N), «Cerrar pestaña» (⌘W) y «Cerrar ventana» (⇧⌘W), en el idioma fijado con `app_set_language`. Los cuatro primeros llegan a la ventana con el foco como evento `menu_command`, con el id `"settings"`, `"new_tab"`, `"new_window"` o `"close_tab"`; cerrar la ventana lo hace el propio núcleo. En Windows y Linux no hay menú: los atajos (`app/src/shortcuts.ts`) los atiende la interfaz.
 
 ## Cuenta, teams y sincronización
 
@@ -324,3 +327,94 @@ Reglas:
 - Los errores de los comandos llegan como texto legible («No existe…», «Permiso denegado…»).
 - Arrastrar desde Finder/Explorer: la interfaz obtiene las rutas locales con `getCurrentWebview().onDragDropEvent` (`@tauri-apps/api/webview`) y llama a `sftp_upload`.
 - Al cerrar la sesión se cancelan sus transferencias en curso.
+
+## Ajustes de claves, hosts y exportación
+
+Cambios en tipos:
+
+```ts
+type SshKey = {
+  // ...lo anterior, más:
+  public_key: string | null; // línea OpenSSH ("ssh-ed25519 AAAA… comentario"); null si no se conoce
+};
+
+type Host = {
+  // ...lo anterior, más:
+  last_connected: number | null; // segundos Unix de la última conexión DESDE ESTE EQUIPO (no se sincroniza)
+};
+
+type KeyAlgorithm =
+  | "ed25519"                                  // recomendada
+  | "ecdsa-p256" | "ecdsa-p384" | "ecdsa-p521"
+  | "rsa-3072" | "rsa-4096";
+
+type ImportSummary = { categories: number; hosts: number; keys: number };
+type Language = "es" | "en";
+```
+
+| Comando | Argumentos | Devuelve |
+|---|---|---|
+| `key_import` | `{ team_id: Id \| null }` | `SshKey \| null` — selector de archivos; si junto a la privada existe `<archivo>.pub`, se guarda también |
+| `key_add` | `{ team_id: Id \| null; name: string; private_key: string; public_key: string \| null }` | `SshKey` — clave pegada como texto |
+| `key_generate` | `{ team_id: Id \| null; name: string; algorithm: KeyAlgorithm; passphrase: string \| null }` | `SshKey` — par nuevo; `public_key` viene relleno |
+| `key_set_public` | `{ id: Id; public_key: string }` | `SshKey` — añade o cambia la pública de una clave guardada |
+| `key_delete` | `{ id: Id }` | `void` — **ya no falla si está en uso**: los hosts que la usaban pasan a `{ type: "password" }` |
+| `host_set_category` | `{ id: Id; category_id: Id \| null }` | `Host` — mover (arrastrar y soltar) |
+| `host_duplicate` | `{ id: Id; name: string }` | `Host` — copia en el mismo team y categoría, con su contraseña recordada |
+| `host_publish` | `{ id: Id; team_id: Id }` | `Host` — copia el host a otro team (a la raíz), con su clave guardada si la usa |
+| `export_vault` | `{ team_id: Id \| null; password: string }` | `string \| null` — abre «Guardar como»; devuelve la ruta, o `null` si se cancela. `team_id: null` = todos los teams |
+| `import_pick` | — | `string \| null` — selector de archivo de exportación |
+| `import_vault` | `{ path: string; team_id: Id \| null; password: string }` | `ImportSummary` |
+| `app_set_language` | `{ language: Language }` | `void` — idioma de los mensajes de error y diálogos nativos del núcleo |
+
+Reglas:
+
+- **Claves pegadas y generadas.** `private_key` es el texto completo (`-----BEGIN …`). `public_key` es opcional: el núcleo la deduce de la privada siempre que puede (todas las claves sin passphrase y las de formato OpenSSH); solo hace falta darla para claves PEM antiguas cifradas. Si se da y no corresponde a la privada, error. La privada nunca vuelve a la interfaz; la pública sí (`SshKey.public_key`) para mostrarla y copiarla.
+- **Generar.** El nombre se usa también como comentario de la clave. Con `passphrase`, la privada se guarda cifrada con ella (`encrypted: true`); la passphrase no se guarda. RSA tarda unos segundos.
+- **Borrar una clave** nunca deja hosts apuntando a una clave inexistente en este equipo. Si la borra otro miembro del team, el host conserva la referencia y al conectar se avisa de que la clave ya no existe.
+- **`last_connected`** lo actualiza el núcleo cuando una sesión de terminal o SFTP llega a `connected`; después llega `vault_changed`.
+- **`host_duplicate`**: la interfaz propone el nombre («Nombre (copia)»). **`host_publish`**: el original no se toca; si el team de destino ya tiene esa clave (misma huella), se reutiliza.
+- **Exportación.** Un único archivo `.sshpro` (JSON) cifrado con una contraseña que el usuario elige en ese momento (mínimo 10 caracteres): Argon2id + XChaCha20-Poly1305. Contiene categorías, hosts y claves privadas de los teams elegidos. **No** contiene las contraseñas de host recordadas en el llavero ni las huellas de servidores conocidas.
+- **Importación.** Todo entra en un solo team (`team_id`, `null` = personal) con identificadores nuevos, conservando el árbol de categorías. Las claves que ya existen en ese team (misma huella) se reutilizan. No se sobrescribe ni se fusiona nada: importar dos veces duplica hosts y categorías. Contraseña incorrecta → error «La contraseña no es correcta o el archivo está dañado».
+- **Idioma.** La interfaz decide el idioma (por defecto el del sistema: español si el sistema está en español, inglés en cualquier otro caso; el usuario puede fijarlo en los ajustes) y llama a `app_set_language` al arrancar y al cambiarlo.
+
+## Panel local de SFTP
+
+Para la vista dividida (este equipo ↔ servidor). Reutiliza `FileEntry`; en el panel local `path` es una ruta absoluta de este equipo y `permissions` puede ser `null` (Windows).
+
+| Comando | Argumentos | Devuelve |
+|---|---|---|
+| `local_home` | — | `string` — carpeta personal del usuario |
+| `local_roots` | — | `string[]` — `["/"]` en macOS/Linux; las unidades (`"C:\\"`, `"D:\\"`…) en Windows |
+| `local_list` | `{ path: string }` | `{ path: string; parent: string \| null; entries: FileEntry[] }` — `path` canónico; `parent` es `null` en una raíz; carpetas primero, por nombre; incluye archivos ocultos |
+| `sftp_download_to` | `{ session_id: Id; remote_paths: string[]; local_dir: string }` | `Id[]` — como `sftp_download` pero sin selector: descarga a `local_dir` |
+
+- Copiar del equipo al servidor es `sftp_upload` (ya existente) con las rutas del panel local.
+- Las mismas reglas de transferencia: subir sobrescribe, descargar nunca pisa (añade ` (1)`), eventos `transfer` por el canal de la sesión. Al terminar una transferencia conviene volver a listar el panel de destino.
+- El panel local solo lista y sirve de origen/destino: no borra ni renombra archivos de este equipo.
+
+## Actualizaciones de la app
+
+La app pregunta al backend configurado si hay una versión nueva y se actualiza sola (macOS y Windows). El paquete va firmado: la app solo instala lo que verifica con la clave pública que lleva dentro, venga de donde venga.
+
+```ts
+type UpdateInfo = {
+  version: string;          // versión disponible, p. ej. "0.2.0"
+  current_version: string;
+  notes: string | null;
+  date: string | null;      // ISO 8601
+};
+
+type UpdateEvent =
+  | { type: "progress"; downloaded: number; total: number | null } // bytes
+  | { type: "installing" };
+```
+
+| Comando | Argumentos | Devuelve |
+|---|---|---|
+| `update_check` | — | `UpdateInfo \| null` — `null` = al día, o no hay ningún servidor configurado. Error (texto) si el servidor no responde |
+| `update_install` | `{ on_event: Channel<UpdateEvent> }` | `void` — descarga, verifica la firma, instala y **reinicia la app** (la promesa normalmente no llega a resolverse). Error si falla la descarga o la firma |
+
+- La interfaz llama a `update_check` al arrancar (pasados unos segundos) y cada 6 horas, ignorando los errores en esas comprobaciones automáticas; además ofrece «Buscar actualizaciones» manual, que sí muestra el error.
+- Si hay versión nueva se muestra un aviso con la versión y las notas y un botón «Actualizar y reiniciar». No se instala sin que el usuario pulse: reiniciar corta las sesiones SSH abiertas (avisarlo si hay alguna).
+- En modo desarrollo (`tauri dev`) y en el mock, `update_check` devuelve `null`.

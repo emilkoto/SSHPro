@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useId, useRef, type ReactNode } from "react";
+import { t } from "../i18n";
 
 type Props = {
   title: string;
@@ -175,7 +176,7 @@ export function ConfirmDialog({ title, message, confirmLabel, onConfirm, onCance
       footer={
         <>
           <button className="btn" onClick={onCancel} data-autofocus>
-            Cancelar
+            {t("common.cancel")}
           </button>
           <button className="btn btn--danger" onClick={onConfirm}>
             {confirmLabel}

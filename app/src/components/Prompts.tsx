@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import type { HostKeyPromptEvent, SecretPromptEvent } from "../ipc";
+import { t, tRich } from "../i18n";
 import { IconKey, IconShield } from "../icons";
 import { Modal } from "./Modal";
 
@@ -22,26 +23,26 @@ export function HostKeyDialog({
       active={active}
       tone={changed ? "danger" : "default"}
       icon={<IconShield size={20} />}
-      title={changed ? "¡La clave del servidor ha cambiado!" : "Servidor desconocido"}
+      title={changed ? t("prompt.hostKey.changedTitle") : t("prompt.hostKey.unknownTitle")}
       onClose={() => onAnswer(false)}
       width={540}
       footer={
         changed ? (
           <>
             <button className="btn btn--danger-outline" onClick={() => onAnswer(true)}>
-              Aceptar la clave nueva de todos modos
+              {t("prompt.hostKey.acceptAnyway")}
             </button>
             <button className="btn btn--primary" onClick={() => onAnswer(false)} data-autofocus>
-              Rechazar y desconectar
+              {t("prompt.hostKey.rejectDisconnect")}
             </button>
           </>
         ) : (
           <>
             <button className="btn" onClick={() => onAnswer(false)}>
-              Rechazar
+              {t("prompt.hostKey.reject")}
             </button>
             <button className="btn btn--primary" onClick={() => onAnswer(true)} data-autofocus>
-              Confiar y continuar
+              {t("prompt.hostKey.trust")}
             </button>
           </>
         )
@@ -49,29 +50,26 @@ export function HostKeyDialog({
     >
       {changed ? (
         <div className="alert alert--danger" role="alert">
-          <strong>Posible suplantación del servidor.</strong> La huella que presenta{" "}
-          <span className="mono">{target}</span> no coincide con la que tenías guardada. Alguien
-          podría estar interceptando la conexión. Si no sabes con certeza que el servidor fue
-          reinstalado o cambió su clave, rechaza y consulta con quien lo administra.
+          <strong>{t("prompt.hostKey.spoofTitle")}</strong>{" "}
+          {tRich("prompt.hostKey.spoofBody", { target: <span className="mono">{target}</span> })}
         </div>
       ) : (
         <p className="modal__text">
-          Es la primera vez que te conectas a este servidor. Comprueba que la huella coincide con
-          la que te ha dado su administrador antes de confiar en él.
+          {t("prompt.hostKey.firstTime")}
         </p>
       )}
       <dl className="facts">
-        <dt>Servidor</dt>
+        <dt>{t("common.server")}</dt>
         <dd className="mono">{target}</dd>
-        <dt>Tipo de clave</dt>
+        <dt>{t("prompt.hostKey.keyType")}</dt>
         <dd className="mono">{prompt.key_type}</dd>
         {changed && (
           <>
-            <dt>Huella guardada</dt>
+            <dt>{t("prompt.hostKey.savedFingerprint")}</dt>
             <dd className="mono fingerprint">{prompt.previous_fingerprint}</dd>
           </>
         )}
-        <dt>{changed ? "Huella nueva" : "Huella"}</dt>
+        <dt>{changed ? t("prompt.hostKey.newFingerprint") : t("prompt.hostKey.fingerprint")}</dt>
         <dd className={`mono fingerprint${changed ? " fingerprint--changed" : ""}`}>
           {prompt.fingerprint}
         </dd>
@@ -115,16 +113,16 @@ export function SecretDialog({
       scope="pane"
       active={active}
       icon={<IconKey size={20} />}
-      title={isPassword ? "Contraseña" : "Passphrase de la clave"}
+      title={isPassword ? t("common.password") : t("prompt.secret.passphraseTitle")}
       onClose={cancel}
       width={420}
       footer={
         <>
           <button type="button" className="btn" onClick={cancel}>
-            Cancelar
+            {t("common.cancel")}
           </button>
           <button type="submit" form="secret-form" className="btn btn--primary">
-            Continuar
+            {t("common.continue")}
           </button>
         </>
       }
@@ -133,15 +131,15 @@ export function SecretDialog({
         {prompt.retry && (
           <div className="alert alert--warn" role="alert">
             {isPassword
-              ? "La contraseña no es correcta. Inténtalo de nuevo."
-              : "La passphrase no es correcta. Inténtalo de nuevo."}
+              ? t("prompt.secret.wrongPassword")
+              : t("prompt.secret.wrongPassphrase")}
           </div>
         )}
         <label className="field">
           <span className="field__label">
             {isPassword
-              ? `Contraseña para ${hostName}`
-              : `Passphrase de la clave privada de ${hostName}`}
+              ? t("prompt.secret.passwordFor", { host: hostName })
+              : t("prompt.secret.passphraseFor", { host: hostName })}
           </span>
           <input
             ref={inputRef}
@@ -158,7 +156,7 @@ export function SecretDialog({
             checked={remember}
             onChange={(e) => setRemember(e.target.checked)}
           />
-          Recordar en el llavero del sistema
+          {t("prompt.secret.remember")}
         </label>
       </form>
     </Modal>

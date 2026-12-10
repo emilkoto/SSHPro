@@ -27,13 +27,15 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::error::{CoreError, Result};
+use crate::i18n::tr;
 use crate::keys;
 use crate::model::{
-    AuthMethod, Category, CategoryInput, Endpoint, Host, HostInput, KnownHost, Role, SshKey, Team,
-    Vault,
+    AuthMethod, Category, CategoryInput, Endpoint, EndpointInput, Host, HostInput, ImportSummary,
+    KnownHost, Role, SshKey, Team, Vault,
 };
 use crate::remote;
 use crate::secrets::{Secret, SecretStore};
+use crate::transfer::{Bundle, BundleCategory, BundleHost, BundleKey, BundleTeam};
 
 const DB_FILE: &str = "vault.db";
 const LEGACY_FILE: &str = "vault.json";
@@ -77,6 +79,7 @@ CREATE TABLE IF NOT EXISTS known_hosts (
     PRIMARY KEY (address, port)
 );
 CREATE TABLE IF NOT EXISTS flags (id TEXT PRIMARY KEY, saved INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS last_used (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
 ";
 
 /// Decrypted content of an item.
@@ -102,6 +105,8 @@ enum Body {
         name: String,
         key_type: Option<String>,
         fingerprint: Option<String>,
+        #[serde(default)]
+        public_key: Option<String>,
         encrypted: bool,
         material: String,
     },
@@ -293,7 +298,11 @@ impl Store {
                 None => return Err(CoreError::NotFound("categoría")),
                 Some(c) if c.team_id != team_id => {
                     return Err(CoreError::Invalid(
-                        "La categoría es de otro team que el host".into(),
+                        tr(
+                            "La categoría es de otro team que el host",
+                            "The category belongs to a different team than the host",
+                        )
+                        .into(),
                     ))
                 }
                 Some(_) => {}
@@ -304,7 +313,11 @@ impl Store {
                 None => return Err(CoreError::NotFound("clave")),
                 Some(k) if k.team_id != team_id => {
                     return Err(CoreError::Invalid(
-                        "La clave es de otro team que el host".into(),
+                        tr(
+                            "La clave es de otro team que el host",
+                            "The key belongs to a different team than the host",
+                        )
+                        .into(),
                     ))
                 }
                 Some(_) => {}
@@ -343,9 +356,12 @@ impl Store {
         let host = inner.host(id)?;
         inner.writable(host.team_id)?;
         inner.remove(id)?;
-        inner
-            .db
-            .execute("DELETE FROM flags WHERE id = ?1", params![id.to_string()])?;
+        for table in ["flags", "last_used"] {
+            inner.db.execute(
+                &format!("DELETE FROM {table} WHERE id = ?1"),
+                params![id.to_string()],
+            )?;
+        }
         inner.reload()?;
         drop(inner);
         self.notify();
@@ -360,13 +376,118 @@ impl Store {
         inner.host(id)
     }
 
+    /// Moves a host to another category of its team (`None` = no category).
+    pub fn set_host_category(&self, id: Uuid, category_id: Option<Uuid>) -> Result<Host> {
+        let mut inner = self.lock();
+        let mut host = inner.host(id)?;
+        inner.writable(host.team_id)?;
+        if let Some(category) = category_id {
+            if inner.category(category)?.team_id != host.team_id {
+                return Err(CoreError::Invalid(
+                    tr(
+                        "La categoría es de otro team que el host",
+                        "The category belongs to a different team than the host",
+                    )
+                    .into(),
+                ));
+            }
+        }
+        host.category_id = category_id;
+        inner.put(host.team_id, id, &host_body(&host))?;
+        inner.reload()?;
+        let host = inner.host(id)?;
+        drop(inner);
+        self.notify();
+        Ok(host)
+    }
+
+    /// Copies a host within its team and category, under a new name.
+    pub fn duplicate_host(&self, id: Uuid, name: &str) -> Result<Host> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(CoreError::Invalid(
+                tr(
+                    "El nombre del host no puede estar vacío",
+                    "The host name cannot be empty",
+                )
+                .into(),
+            ));
+        }
+        let mut inner = self.lock();
+        let mut host = inner.host(id)?;
+        inner.writable(host.team_id)?;
+        host.name = name.to_string();
+        let copy = Uuid::now_v7();
+        inner.put(host.team_id, copy, &fresh_endpoints(host_body(&host)))?;
+        inner.reload()?;
+        let host = inner.host(copy)?;
+        drop(inner);
+        self.notify();
+        Ok(host)
+    }
+
+    /// Copies a host into another team, at its root. A saved key the host
+    /// uses is copied along, unless that team already has it.
+    pub fn publish_host(&self, id: Uuid, team_id: Uuid) -> Result<Host> {
+        let mut inner = self.lock();
+        let mut host = inner.host(id)?;
+        if host.team_id == team_id {
+            return Err(CoreError::Invalid(
+                tr(
+                    "El host ya está en ese team",
+                    "The host is already in that team",
+                )
+                .into(),
+            ));
+        }
+        inner.team(team_id)?;
+        inner.writable(team_id)?;
+        let copy = Uuid::now_v7();
+        inner.transact(|inner| {
+            if let AuthMethod::Key { key_id } = host.auth {
+                let key = inner.key(key_id)?;
+                let target = match inner.key_by_fingerprint(team_id, key.fingerprint.as_deref()) {
+                    Some(existing) => existing.id,
+                    None => {
+                        let new_id = Uuid::now_v7();
+                        inner.put(team_id, new_id, &inner.key_body(&key)?)?;
+                        new_id
+                    }
+                };
+                host.auth = AuthMethod::Key { key_id: target };
+            }
+            host.category_id = None;
+            inner.put(team_id, copy, &fresh_endpoints(host_body(&host)))
+        })?;
+        inner.reload()?;
+        let host = inner.host(copy)?;
+        drop(inner);
+        self.notify();
+        Ok(host)
+    }
+
+    /// Records that a connection to the host was just made from this device.
+    pub fn touch_host(&self, id: Uuid) -> Result<()> {
+        let mut inner = self.lock();
+        inner.host(id)?;
+        inner.db.execute(
+            "INSERT OR REPLACE INTO last_used (id, at) VALUES (?1, ?2)",
+            params![id.to_string(), now_secs() as i64],
+        )?;
+        inner.reload()
+    }
+
     // ----- categories ----------------------------------------------------
 
     pub fn save_category(&self, input: CategoryInput) -> Result<Category> {
         let name = input.name.trim().to_string();
         if name.is_empty() {
             return Err(CoreError::Invalid(
-                "El nombre de la categoría no puede estar vacío".into(),
+                tr(
+                    "El nombre de la categoría no puede estar vacío",
+                    "The category name cannot be empty",
+                )
+                .into(),
             ));
         }
         let mut inner = self.lock();
@@ -381,7 +502,11 @@ impl Store {
                 None => return Err(CoreError::NotFound("categoría superior")),
                 Some(p) if p.team_id != team_id => {
                     return Err(CoreError::Invalid(
-                        "La categoría superior es de otro team".into(),
+                        tr(
+                            "La categoría superior es de otro team",
+                            "The parent category belongs to a different team",
+                        )
+                        .into(),
                     ))
                 }
                 Some(_) => {}
@@ -393,7 +518,11 @@ impl Store {
                 while let Some(current) = cursor {
                     if current == id {
                         return Err(CoreError::Invalid(
-                            "Una categoría no puede estar dentro de sí misma".into(),
+                            tr(
+                                "Una categoría no puede estar dentro de sí misma",
+                                "A category cannot be inside itself",
+                            )
+                            .into(),
                         ));
                     }
                     // Synchronised data could contain a cycle made elsewhere.
@@ -485,30 +614,34 @@ impl Store {
 
     // ----- SSH keys ------------------------------------------------------
 
-    /// Imports a private key into a team (`None` = personal). `content` is
-    /// the text of the key file.
+    /// Stores a private key in a team (`None` = personal). `content` is the
+    /// text of the key; `public` is the matching public key line, needed only
+    /// when the private key does not reveal it (see [`keys::combine`]).
     ///
-    /// Importing a key the team already has (same fingerprint) returns the
+    /// Adding a key the team already has (same fingerprint) returns the
     /// existing entry instead of creating a duplicate.
-    pub fn import_key(&self, team_id: Option<Uuid>, name: &str, content: &str) -> Result<SshKey> {
+    pub fn add_key(
+        &self,
+        team_id: Option<Uuid>,
+        name: &str,
+        content: &str,
+        public: Option<&str>,
+    ) -> Result<SshKey> {
         if content.len() > keys::MAX_KEY_BYTES {
             return Err(CoreError::Invalid(
-                "El archivo es demasiado grande para ser una clave privada".into(),
+                tr(
+                    "Es demasiado grande para ser una clave privada",
+                    "It is too large to be a private key",
+                )
+                .into(),
             ));
         }
-        let info = keys::inspect(content)?;
+        let info = keys::combine(keys::inspect(content)?, public)?;
         let mut inner = self.lock();
         let team_id = inner.item_team(None, team_id)?;
 
-        if let Some(fingerprint) = &info.fingerprint {
-            if let Some(existing) = inner
-                .cache
-                .keys
-                .iter()
-                .find(|k| k.team_id == team_id && k.fingerprint.as_ref() == Some(fingerprint))
-            {
-                return Ok(existing.clone());
-            }
+        if let Some(existing) = inner.key_by_fingerprint(team_id, info.fingerprint.as_deref()) {
+            return Ok(existing);
         }
 
         let name = name.trim();
@@ -520,6 +653,7 @@ impl Store {
                 name: if name.is_empty() { "Clave" } else { name }.to_string(),
                 key_type: info.key_type,
                 fingerprint: info.fingerprint,
+                public_key: info.public_key,
                 encrypted: info.encrypted,
                 material: content.to_string(),
             },
@@ -531,32 +665,83 @@ impl Store {
         Ok(key)
     }
 
+    /// [`Self::add_key`] for a key file that came without its public half.
+    pub fn import_key(&self, team_id: Option<Uuid>, name: &str, content: &str) -> Result<SshKey> {
+        self.add_key(team_id, name, content, None)
+    }
+
+    /// Creates a new key pair inside a team. The name doubles as the key's
+    /// comment. Slow for RSA: call it off the UI thread.
+    pub fn generate_key(
+        &self,
+        team_id: Option<Uuid>,
+        name: &str,
+        algorithm: keys::KeyAlgorithm,
+        passphrase: Option<&str>,
+    ) -> Result<SshKey> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(CoreError::Invalid(
+                tr(
+                    "El nombre de la clave no puede estar vacío",
+                    "The key name cannot be empty",
+                )
+                .into(),
+            ));
+        }
+        // Fail before the slow part if the team cannot take it.
+        self.lock().item_team(None, team_id)?;
+        let (material, public) = keys::generate(algorithm, name, passphrase)?;
+        self.add_key(team_id, name, &material, Some(&public))
+    }
+
     pub fn rename_key(&self, id: Uuid, name: &str) -> Result<SshKey> {
         let name = name.trim();
         if name.is_empty() {
             return Err(CoreError::Invalid(
-                "El nombre de la clave no puede estar vacío".into(),
+                tr(
+                    "El nombre de la clave no puede estar vacío",
+                    "The key name cannot be empty",
+                )
+                .into(),
             ));
         }
+        self.update_key(id, |key| {
+            key.name = name.to_string();
+            Ok(())
+        })
+    }
+
+    /// Attaches (or replaces) the public key of a stored private key.
+    pub fn set_key_public(&self, id: Uuid, public: &str) -> Result<SshKey> {
+        let given = keys::inspect_public(public)?;
+        self.update_key(id, |key| {
+            if key.fingerprint.is_some() && key.fingerprint != given.fingerprint {
+                return Err(CoreError::Invalid(
+                    tr(
+                        "La clave pública no corresponde a esa clave privada",
+                        "The public key does not match that private key",
+                    )
+                    .into(),
+                ));
+            }
+            key.key_type = given.key_type;
+            key.fingerprint = given.fingerprint;
+            key.public_key = given.public_key;
+            Ok(())
+        })
+    }
+
+    fn update_key(
+        &self,
+        id: Uuid,
+        change: impl FnOnce(&mut SshKey) -> Result<()>,
+    ) -> Result<SshKey> {
         let mut inner = self.lock();
-        let key = inner.key(id)?;
-        let material = inner
-            .cache
-            .materials
-            .get(&id)
-            .cloned()
-            .ok_or(CoreError::NotFound("clave"))?;
-        inner.put(
-            key.team_id,
-            id,
-            &Body::Key {
-                name: name.to_string(),
-                key_type: key.key_type,
-                fingerprint: key.fingerprint,
-                encrypted: key.encrypted,
-                material: material.as_str().to_string(),
-            },
-        )?;
+        let mut key = inner.key(id)?;
+        change(&mut key)?;
+        let body = inner.key_body(&key)?;
+        inner.put(key.team_id, id, &body)?;
         inner.reload()?;
         let key = inner.key(id)?;
         drop(inner);
@@ -572,32 +757,270 @@ impl Store {
         inner.key(id)
     }
 
-    /// Deletes a key. Refused while any host uses it.
+    /// Deletes a key. The hosts that used it fall back to password
+    /// authentication, so none is left pointing at a key that is gone.
     pub fn delete_key(&self, id: Uuid) -> Result<()> {
         let mut inner = self.lock();
         let key = inner.key(id)?;
         inner.writable(key.team_id)?;
-        let users: Vec<&str> = inner
+        let users: Vec<Host> = inner
             .cache
             .hosts
             .iter()
             .filter(|h| h.auth == AuthMethod::Key { key_id: id })
-            .map(|h| h.name.as_str())
+            .cloned()
             .collect();
-        if !users.is_empty() {
-            return Err(CoreError::Invalid(format!(
-                "La clave está en uso por: {}",
-                users.join(", ")
-            )));
-        }
-        inner.remove(id)?;
-        inner
-            .db
-            .execute("DELETE FROM flags WHERE id = ?1", params![id.to_string()])?;
+        inner.transact(|inner| {
+            for mut host in users {
+                host.auth = AuthMethod::Password;
+                inner.put(host.team_id, host.id, &host_body(&host))?;
+            }
+            inner.remove(id)?;
+            inner
+                .db
+                .execute("DELETE FROM flags WHERE id = ?1", params![id.to_string()])?;
+            Ok(())
+        })?;
         inner.reload()?;
         drop(inner);
         self.notify();
         Ok(())
+    }
+
+    // ----- export and import --------------------------------------------
+
+    /// Everything in one team (or in all of them) that an export carries.
+    pub fn export_bundle(&self, team_id: Option<Uuid>) -> Result<Bundle> {
+        let inner = self.lock();
+        if let Some(id) = team_id {
+            inner.team(id)?;
+        }
+        let mut bundle = Bundle::default();
+        for team in inner
+            .teams
+            .iter()
+            .filter(|t| team_id.is_none_or(|id| t.id == id))
+        {
+            let mut keys = Vec::new();
+            for key in inner.cache.keys.iter().filter(|k| k.team_id == team.id) {
+                let Body::Key {
+                    name,
+                    key_type,
+                    fingerprint,
+                    public_key,
+                    encrypted,
+                    material,
+                } = inner.key_body(key)?
+                else {
+                    continue;
+                };
+                keys.push(BundleKey {
+                    id: key.id,
+                    name,
+                    key_type,
+                    fingerprint,
+                    public_key,
+                    encrypted,
+                    material,
+                });
+            }
+            bundle.teams.push(BundleTeam {
+                name: team.name.clone(),
+                personal: team.personal,
+                categories: inner
+                    .cache
+                    .categories
+                    .iter()
+                    .filter(|c| c.team_id == team.id)
+                    .map(|c| BundleCategory {
+                        id: c.id,
+                        name: c.name.clone(),
+                        parent_id: c.parent_id,
+                    })
+                    .collect(),
+                hosts: inner
+                    .cache
+                    .hosts
+                    .iter()
+                    .filter(|h| h.team_id == team.id)
+                    .map(|h| BundleHost {
+                        name: h.name.clone(),
+                        category_id: h.category_id,
+                        endpoints: h.endpoints.clone(),
+                        username: h.username.clone(),
+                        auth: h.auth.clone(),
+                        tags: h.tags.clone(),
+                        notes: h.notes.clone(),
+                    })
+                    .collect(),
+                keys,
+            });
+        }
+        Ok(bundle)
+    }
+
+    /// Adds the content of an export to one team (`None` = personal), all or
+    /// nothing. Everything gets new ids; keys the team already has (same
+    /// fingerprint) are reused. A file with several teams keeps them apart
+    /// as one top-level category per team.
+    pub fn import_bundle(&self, team_id: Option<Uuid>, bundle: Bundle) -> Result<ImportSummary> {
+        let mut inner = self.lock();
+        let team_id = inner.item_team(None, team_id)?;
+        let grouped = bundle.teams.len() > 1;
+        let mut summary = ImportSummary::default();
+        // Keys added by this import, by fingerprint: the cache does not see
+        // them until the transaction ends.
+        let mut imported: HashMap<String, Uuid> = HashMap::new();
+
+        inner.transact(|inner| {
+            for team in bundle.teams {
+                let empty =
+                    team.categories.is_empty() && team.hosts.is_empty() && team.keys.is_empty();
+                let root = if grouped && !empty {
+                    let id = Uuid::now_v7();
+                    inner.put(
+                        team_id,
+                        id,
+                        &Body::Category {
+                            name: team.name,
+                            parent_id: None,
+                        },
+                    )?;
+                    summary.categories += 1;
+                    Some(id)
+                } else {
+                    None
+                };
+
+                let categories: HashMap<Uuid, Uuid> = team
+                    .categories
+                    .iter()
+                    .map(|c| (c.id, Uuid::now_v7()))
+                    .collect();
+                for c in team.categories {
+                    let name = c.name.trim();
+                    inner.put(
+                        team_id,
+                        categories[&c.id],
+                        &Body::Category {
+                            name: if name.is_empty() { "Categoría" } else { name }.to_string(),
+                            // A parent that is not in the file hangs from the root.
+                            parent_id: c
+                                .parent_id
+                                .and_then(|p| categories.get(&p).copied())
+                                .filter(|p| *p != categories[&c.id])
+                                .or(root),
+                        },
+                    )?;
+                    summary.categories += 1;
+                }
+
+                let mut keys: HashMap<Uuid, Uuid> = HashMap::new();
+                for k in team.keys {
+                    // Never trust the file's description of a key.
+                    let Ok(info) = keys::inspect(&k.material)
+                        .and_then(|info| keys::combine(info, k.public_key.as_deref()))
+                    else {
+                        continue;
+                    };
+                    if k.material.len() > keys::MAX_KEY_BYTES {
+                        continue;
+                    }
+                    let existing = inner
+                        .key_by_fingerprint(team_id, info.fingerprint.as_deref())
+                        .map(|key| key.id)
+                        .or_else(|| imported.get(info.fingerprint.as_ref()?).copied());
+                    if let Some(id) = existing {
+                        keys.insert(k.id, id);
+                        continue;
+                    }
+                    let id = Uuid::now_v7();
+                    let name = k.name.trim();
+                    inner.put(
+                        team_id,
+                        id,
+                        &Body::Key {
+                            name: if name.is_empty() { "Clave" } else { name }.to_string(),
+                            key_type: info.key_type,
+                            fingerprint: info.fingerprint.clone(),
+                            public_key: info.public_key,
+                            encrypted: info.encrypted,
+                            material: k.material,
+                        },
+                    )?;
+                    if let Some(fingerprint) = info.fingerprint {
+                        imported.insert(fingerprint, id);
+                    }
+                    keys.insert(k.id, id);
+                    summary.keys += 1;
+                }
+
+                for h in team.hosts {
+                    let auth = match h.auth {
+                        AuthMethod::Key { key_id } => match keys.get(&key_id) {
+                            Some(id) => AuthMethod::Key { key_id: *id },
+                            None => AuthMethod::Password,
+                        },
+                        other => other,
+                    };
+                    let input = HostInput {
+                        id: None,
+                        team_id: None,
+                        name: h.name,
+                        category_id: None,
+                        endpoints: h
+                            .endpoints
+                            .into_iter()
+                            .map(|e| EndpointInput {
+                                id: None,
+                                label: e.label,
+                                address: e.address,
+                                port: e.port,
+                            })
+                            .collect(),
+                        username: h.username,
+                        auth,
+                        tags: h.tags,
+                        notes: h.notes,
+                    };
+                    // A host that breaks the rules is skipped, not imported broken.
+                    let Ok(input) = input.normalize() else {
+                        continue;
+                    };
+                    inner.put(
+                        team_id,
+                        Uuid::now_v7(),
+                        &Body::Host {
+                            name: input.name,
+                            category_id: h
+                                .category_id
+                                .and_then(|c| categories.get(&c).copied())
+                                .or(root),
+                            endpoints: input
+                                .endpoints
+                                .into_iter()
+                                .map(|e| Endpoint {
+                                    id: Uuid::now_v7(),
+                                    label: e.label,
+                                    address: e.address,
+                                    port: e.port,
+                                })
+                                .collect(),
+                            username: input.username,
+                            auth: input.auth,
+                            tags: input.tags,
+                            notes: input.notes,
+                        },
+                    )?;
+                    summary.hosts += 1;
+                }
+            }
+            Ok(())
+        })?;
+        inner.reload()?;
+        drop(inner);
+        self.notify();
+        Ok(summary)
     }
 
     // ----- known hosts (local to this device) ---------------------------
@@ -655,14 +1078,22 @@ impl Store {
         let name = name.trim();
         if name.is_empty() {
             return Err(CoreError::Invalid(
-                "El nombre del team no puede estar vacío".into(),
+                tr(
+                    "El nombre del team no puede estar vacío",
+                    "The team name cannot be empty",
+                )
+                .into(),
             ));
         }
         let mut inner = self.lock();
         let team = inner.team(id)?;
         if team.personal {
             return Err(CoreError::Invalid(
-                "El team personal no se puede renombrar".into(),
+                tr(
+                    "El team personal no se puede renombrar",
+                    "The personal team cannot be renamed",
+                )
+                .into(),
             ));
         }
         inner.put(
@@ -716,7 +1147,11 @@ impl Store {
         let team = inner.team(team_id)?;
         if team.personal {
             return Err(CoreError::Invalid(
-                "Eso no se puede hacer en el team personal".into(),
+                tr(
+                    "Eso no se puede hacer en el team personal",
+                    "That cannot be done in the personal team",
+                )
+                .into(),
             ));
         }
         let old = team.key.as_ref().ok_or_else(no_team_key)?;
@@ -727,7 +1162,11 @@ impl Store {
         )?;
         if pending > 0 {
             return Err(CoreError::Invalid(
-                "Hay cambios de este team sin sincronizar; espera a que se suban".into(),
+                tr(
+                    "Hay cambios de este team sin sincronizar; espera a que se suban",
+                    "This team has unsynced changes; wait for them to upload",
+                )
+                .into(),
             ));
         }
         let base_seq: i64 = inner.db.query_row(
@@ -827,7 +1266,11 @@ impl Store {
         if inner.user_id != account.user_id {
             if inner.account.is_some() {
                 return Err(CoreError::Invalid(
-                    "Cierra la sesión actual antes de entrar con otra cuenta".into(),
+                    tr(
+                        "Cierra la sesión actual antes de entrar con otra cuenta",
+                        "Sign out before signing in with another account",
+                    )
+                    .into(),
                 ));
             }
             let carried = inner.decrypted_items()?;
@@ -916,7 +1359,7 @@ impl Store {
         let mut inner = self.lock();
         let tx = inner.db.unchecked_transaction()?;
         tx.execute_batch(
-            "DELETE FROM items; DELETE FROM teams; DELETE FROM conflicts; DELETE FROM flags;
+            "DELETE FROM items; DELETE FROM teams; DELETE FROM conflicts; DELETE FROM flags; DELETE FROM last_used;
              DELETE FROM meta WHERE key IN ('account', 'user_id', 'keypair');",
         )?;
         let (user_id, keypair) = new_identity(&tx, &inner.device_key)?;
@@ -1184,6 +1627,7 @@ impl Store {
                     name: k.name,
                     key_type: k.key_type,
                     fingerprint: k.fingerprint,
+                    public_key: k.public_key,
                     encrypted: k.encrypted,
                     material,
                 },
@@ -1382,6 +1826,32 @@ impl Inner {
             .ok_or(CoreError::NotFound("clave"))
     }
 
+    fn key_by_fingerprint(&self, team_id: Uuid, fingerprint: Option<&str>) -> Option<SshKey> {
+        let fingerprint = fingerprint?;
+        self.cache
+            .keys
+            .iter()
+            .find(|k| k.team_id == team_id && k.fingerprint.as_deref() == Some(fingerprint))
+            .cloned()
+    }
+
+    /// The stored form of a key, with its private half.
+    fn key_body(&self, key: &SshKey) -> Result<Body> {
+        let material = self
+            .cache
+            .materials
+            .get(&key.id)
+            .ok_or(CoreError::NotFound("clave"))?;
+        Ok(Body::Key {
+            name: key.name.clone(),
+            key_type: key.key_type.clone(),
+            fingerprint: key.fingerprint.clone(),
+            public_key: key.public_key.clone(),
+            encrypted: key.encrypted,
+            material: material.as_str().to_string(),
+        })
+    }
+
     /// Fails unless the user may write to the team.
     fn writable(&self, team_id: Uuid) -> Result<()> {
         match self.team(team_id)?.role {
@@ -1397,7 +1867,11 @@ impl Inner {
         let team_id = match (existing, requested) {
             (Some(current), Some(wanted)) if current != wanted => {
                 return Err(CoreError::Invalid(
-                    "Un elemento no se puede mover a otro team".into(),
+                    tr(
+                        "Un elemento no se puede mover a otro team",
+                        "An item cannot be moved to another team",
+                    )
+                    .into(),
                 ))
             }
             (Some(current), _) => current,
@@ -1622,6 +2096,14 @@ impl Inner {
             rows.flatten().filter_map(|t| t.parse().ok()).collect()
         };
 
+        let last_used: HashMap<Uuid, u64> = {
+            let mut stmt = self.db.prepare("SELECT id, at FROM last_used")?;
+            let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
+            rows.flatten()
+                .filter_map(|(id, at): (String, i64)| Some((id.parse().ok()?, at.max(0) as u64)))
+                .collect()
+        };
+
         let mut cache = Cache::default();
         let mut names: HashMap<Uuid, String> = HashMap::new();
         {
@@ -1668,6 +2150,7 @@ impl Inner {
                         tags,
                         notes,
                         password_saved: flags.contains(&id),
+                        last_connected: last_used.get(&id).copied(),
                     }),
                     Body::Category { name, parent_id } => cache.categories.push(Category {
                         id,
@@ -1679,6 +2162,7 @@ impl Inner {
                         name,
                         key_type,
                         fingerprint,
+                        public_key,
                         encrypted,
                         material,
                     } => {
@@ -1689,6 +2173,7 @@ impl Inner {
                             name,
                             key_type,
                             fingerprint,
+                            public_key,
                             encrypted,
                             passphrase_saved: flags.contains(&id),
                         });
@@ -1829,12 +2314,47 @@ fn save_conflict(db: &Connection, team_id: Uuid, id: Uuid) -> Result<()> {
 }
 
 fn no_team_key() -> CoreError {
-    CoreError::Crypto("no se pudo abrir la clave del team".into())
+    CoreError::Crypto(
+        tr(
+            "no se pudo abrir la clave del team",
+            "could not open the team key",
+        )
+        .into(),
+    )
+}
+
+fn host_body(host: &Host) -> Body {
+    Body::Host {
+        name: host.name.clone(),
+        category_id: host.category_id,
+        endpoints: host.endpoints.clone(),
+        username: host.username.clone(),
+        auth: host.auth.clone(),
+        tags: host.tags.clone(),
+        notes: host.notes.clone(),
+    }
+}
+
+/// Gives a copied host its own endpoint ids.
+fn fresh_endpoints(mut body: Body) -> Body {
+    if let Body::Host { endpoints, .. } = &mut body {
+        for endpoint in endpoints {
+            endpoint.id = Uuid::now_v7();
+        }
+    }
+    body
 }
 
 fn parse_id(text: &str) -> Result<Uuid> {
-    text.parse()
-        .map_err(|_| CoreError::Storage("identificador dañado en la bóveda local".into()))
+    text.parse().map_err(|_| {
+        CoreError::Storage(
+            tr(
+                "identificador dañado en la bóveda local",
+                "damaged identifier in the local vault",
+            )
+            .into(),
+        )
+    })
 }
 
 fn now_secs() -> u64 {
@@ -1849,6 +2369,7 @@ mod tests {
     use super::*;
     use crate::model::{AuthMethod, EndpointInput};
     use crate::secrets::MemoryStore;
+    use crate::transfer;
 
     /// A throwaway private key, generated on the spot.
     fn test_key() -> String {
@@ -2286,5 +2807,292 @@ mod tests {
         let again = store.dirty_changes(team, 100, 1 << 20).unwrap();
         assert_eq!(again[0].base_rev, 1);
         assert_ne!(again[0].change_id, sent[0].change_id);
+    }
+
+    fn shared_team(store: &Store) -> Uuid {
+        let (id, wrapped_key) = store.new_team_material().unwrap();
+        store
+            .add_team(&remote::Membership {
+                team_id: id,
+                personal: false,
+                role: "admin".into(),
+                key_version: 1,
+                wrapped_key,
+            })
+            .unwrap();
+        id
+    }
+
+    fn category(store: &Store, name: &str, parent_id: Option<Uuid>) -> Uuid {
+        let input = CategoryInput {
+            id: None,
+            team_id: None,
+            name: name.into(),
+            parent_id,
+        };
+        store.save_category(input).unwrap().id
+    }
+
+    #[test]
+    fn pasted_and_generated_keys_and_deleting_one_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+
+        let pasted = store.add_key(None, "pegada", &test_key(), None).unwrap();
+        let line = pasted.public_key.clone().unwrap();
+        assert!(line.starts_with("ssh-ed25519 "));
+
+        let generated = store
+            .generate_key(None, "nueva", keys::KeyAlgorithm::EcdsaP256, Some("frase"))
+            .unwrap();
+        assert!(generated.encrypted);
+        assert_eq!(generated.key_type.as_deref(), Some("ecdsa-sha2-nistp256"));
+        assert!(generated.public_key.unwrap().ends_with(" nueva"));
+        // The public key of one key cannot be attached to another.
+        assert!(store.set_key_public(generated.id, &line).is_err());
+        assert_eq!(
+            store.set_key_public(pasted.id, &line).unwrap().fingerprint,
+            pasted.fingerprint
+        );
+
+        let mut input = host_input("con clave");
+        input.auth = AuthMethod::Key { key_id: pasted.id };
+        let host = store.save_host(input).unwrap();
+        let other = store.save_host(host_input("sin clave")).unwrap();
+
+        store.delete_key(pasted.id).unwrap();
+        assert!(store.key(pasted.id).is_err());
+        assert_eq!(store.host(host.id).unwrap().auth, AuthMethod::Password);
+        assert_eq!(store.host(other.id).unwrap().auth, AuthMethod::Password);
+        assert_eq!(store.vault().keys.len(), 1);
+    }
+
+    #[test]
+    fn hosts_are_moved_duplicated_published_and_remember_their_last_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let team = shared_team(&store);
+        let folder = category(&store, "Clientes", None);
+        let key = store.add_key(None, "clave", &test_key(), None).unwrap();
+
+        let mut input = host_input("web");
+        input.auth = AuthMethod::Key { key_id: key.id };
+        let host = store.save_host(input).unwrap();
+        assert_eq!(host.last_connected, None);
+
+        let moved = store.set_host_category(host.id, Some(folder)).unwrap();
+        assert_eq!(moved.category_id, Some(folder));
+        assert!(store
+            .set_host_category(host.id, Some(Uuid::now_v7()))
+            .is_err());
+
+        let copy = store.duplicate_host(host.id, " web (copia) ").unwrap();
+        assert_eq!(copy.name, "web (copia)");
+        assert_eq!(
+            (copy.team_id, copy.category_id),
+            (host.team_id, Some(folder))
+        );
+        assert_eq!(copy.auth, moved.auth);
+        assert_eq!(copy.endpoints.len(), 2);
+        assert!(copy
+            .endpoints
+            .iter()
+            .all(|e| !moved.endpoints.iter().any(|o| o.id == e.id)));
+
+        // Publishing copies the key once, however many hosts use it.
+        let first = store.publish_host(host.id, team).unwrap();
+        let second = store.publish_host(copy.id, team).unwrap();
+        assert_eq!((first.team_id, first.category_id), (team, None));
+        let AuthMethod::Key { key_id } = first.auth.clone() else {
+            panic!("the published host lost its key");
+        };
+        assert_ne!(key_id, key.id);
+        assert_eq!(second.auth, first.auth);
+        let published = store.key(key_id).unwrap();
+        assert_eq!(
+            (published.team_id, &published.fingerprint),
+            (team, &key.fingerprint)
+        );
+        assert_eq!(
+            store.key_material(key_id).unwrap(),
+            store.key_material(key.id).unwrap()
+        );
+        assert_eq!(store.vault().keys.len(), 2);
+        assert!(store.publish_host(first.id, team).is_err());
+        assert_eq!(store.host(host.id).unwrap(), moved);
+    }
+
+    #[test]
+    fn last_use_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = Arc::new(MemoryStore::default());
+        let store = open_with(dir.path(), &secrets);
+        let host = store.save_host(host_input("web")).unwrap();
+        store.touch_host(host.id).unwrap();
+        let at = store.host(host.id).unwrap().last_connected.unwrap();
+        assert!(at > 1_700_000_000);
+        drop(store);
+        let store = open_with(dir.path(), &secrets);
+        assert_eq!(store.host(host.id).unwrap().last_connected, Some(at));
+        store.delete_host(host.id).unwrap();
+        let rows: i64 = store
+            .lock()
+            .db
+            .query_row("SELECT COUNT(*) FROM last_used", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
+    }
+
+    #[test]
+    fn an_export_is_imported_into_another_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let team = shared_team(&store);
+        let clients = category(&store, "Clientes", None);
+        let acme = category(&store, "Acme", Some(clients));
+        let key = store.add_key(None, "clave", &test_key(), None).unwrap();
+
+        let mut input = host_input("web");
+        input.category_id = Some(acme);
+        input.auth = AuthMethod::Key { key_id: key.id };
+        let web = store.save_host(input).unwrap();
+        store.save_host(host_input("suelto")).unwrap();
+        store.publish_host(web.id, team).unwrap();
+
+        // One team: straight into the destination.
+        let personal = store.vault().teams[0].id;
+        let text = transfer::encode(
+            &store.export_bundle(Some(personal)).unwrap(),
+            "contraseña larga",
+            1,
+        )
+        .unwrap();
+        assert!(!text.contains("Acme") && !text.contains("PRIVATE KEY"));
+
+        let other_dir = tempfile::tempdir().unwrap();
+        let other = open(other_dir.path());
+        let bundle = transfer::decode(&text, "contraseña larga").unwrap();
+        let summary = other.import_bundle(None, bundle).unwrap();
+        assert_eq!(
+            summary,
+            ImportSummary {
+                categories: 2,
+                hosts: 2,
+                keys: 1
+            }
+        );
+        let vault = other.vault();
+        let new_acme = vault.categories.iter().find(|c| c.name == "Acme").unwrap();
+        let new_clients = vault
+            .categories
+            .iter()
+            .find(|c| c.name == "Clientes")
+            .unwrap();
+        assert_eq!(new_acme.parent_id, Some(new_clients.id));
+        assert_ne!(new_acme.id, acme);
+        let new_web = vault.hosts.iter().find(|h| h.name == "web").unwrap();
+        assert_eq!(new_web.category_id, Some(new_acme.id));
+        assert_eq!(new_web.endpoints.len(), 2);
+        assert_eq!(new_web.tags, vec!["prod".to_string()]);
+        let new_key = &vault.keys[0];
+        assert_eq!(new_web.auth, AuthMethod::Key { key_id: new_key.id });
+        assert_eq!(new_key.fingerprint, key.fingerprint);
+        assert_eq!(
+            other.key_material(new_key.id).unwrap(),
+            store.key_material(key.id).unwrap()
+        );
+
+        // All teams: one category per team, and the key both teams share is
+        // stored once (it is already there from the first import).
+        let everything = store.export_bundle(None).unwrap();
+        assert_eq!(everything.teams.len(), 2);
+        let summary = other.import_bundle(None, everything).unwrap();
+        assert_eq!(
+            summary,
+            ImportSummary {
+                categories: 4,
+                hosts: 3,
+                keys: 0
+            }
+        );
+        let vault = other.vault();
+        assert_eq!(vault.keys.len(), 1);
+        let group = vault
+            .categories
+            .iter()
+            .find(|c| c.name == "Team sin nombre")
+            .unwrap();
+        assert_eq!(group.parent_id, None);
+        assert!(vault
+            .hosts
+            .iter()
+            .any(|h| h.category_id == Some(group.id) && h.name == "web"));
+    }
+
+    #[test]
+    fn a_hostile_export_cannot_smuggle_bad_data_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let ghost = Uuid::now_v7();
+        let bundle = Bundle {
+            teams: vec![BundleTeam {
+                name: "x".into(),
+                personal: true,
+                categories: vec![BundleCategory {
+                    id: ghost,
+                    name: "bucle".into(),
+                    parent_id: Some(ghost),
+                }],
+                hosts: vec![
+                    BundleHost {
+                        name: "sin endpoints".into(),
+                        category_id: None,
+                        endpoints: vec![],
+                        username: "root".into(),
+                        auth: AuthMethod::Password,
+                        tags: vec![],
+                        notes: String::new(),
+                    },
+                    BundleHost {
+                        name: "clave fantasma".into(),
+                        category_id: Some(Uuid::now_v7()),
+                        endpoints: vec![Endpoint {
+                            id: ghost,
+                            label: String::new(),
+                            address: "10.0.0.1".into(),
+                            port: 22,
+                        }],
+                        username: "root".into(),
+                        auth: AuthMethod::Key { key_id: ghost },
+                        tags: vec![],
+                        notes: String::new(),
+                    },
+                ],
+                keys: vec![BundleKey {
+                    id: ghost,
+                    name: "falsa".into(),
+                    key_type: Some("ssh-ed25519".into()),
+                    fingerprint: Some("SHA256:mentira".into()),
+                    public_key: None,
+                    encrypted: false,
+                    material: "no soy una clave".into(),
+                }],
+            }],
+        };
+        let summary = store.import_bundle(None, bundle).unwrap();
+        assert_eq!(
+            summary,
+            ImportSummary {
+                categories: 1,
+                hosts: 1,
+                keys: 0
+            }
+        );
+        let vault = store.vault();
+        assert_eq!(vault.categories[0].parent_id, None);
+        let host = &vault.hosts[0];
+        assert_eq!(host.auth, AuthMethod::Password);
+        assert_eq!(host.category_id, None);
+        assert_ne!(host.endpoints[0].id, ghost);
     }
 }

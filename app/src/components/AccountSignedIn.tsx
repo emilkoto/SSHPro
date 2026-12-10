@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { backend, errorMessage, type AccountState, type SyncStatus } from "../ipc";
 import { relativeTime } from "../account";
+import { t } from "../i18n";
 import { IconRefresh, IconSettings, IconUser } from "../icons";
 import { Modal } from "./Modal";
 import { SyncIndicator } from "./SyncIndicator";
@@ -41,8 +42,8 @@ export function AccountSignedIn({ account, sync, onSignedOut, onOpenAdmin, onClo
 
   // "hace 3 minutos" debe avanzar con el diálogo abierto.
   useEffect(() => {
-    const t = window.setInterval(() => setTick((n) => n + 1), 20_000);
-    return () => window.clearInterval(t);
+    const timer = window.setInterval(() => setTick((n) => n + 1), 20_000);
+    return () => window.clearInterval(timer);
   }, []);
 
   const syncNow = () => {
@@ -69,7 +70,7 @@ export function AccountSignedIn({ account, sync, onSignedOut, onOpenAdmin, onClo
 
   return (
     <Modal
-      title="Cuenta"
+      title={t("common.account")}
       icon={<IconUser size={20} />}
       onClose={onClose}
       width={580}
@@ -86,10 +87,10 @@ export function AccountSignedIn({ account, sync, onSignedOut, onOpenAdmin, onClo
             disabled={leaving || blocked !== null}
             onClick={() => void logout(false)}
           >
-            {leaving && !blocked ? "Cerrando sesión…" : "Cerrar sesión"}
+            {leaving && !blocked ? t("common.signingOut") : t("common.signOut")}
           </button>
           <button type="button" className="btn" onClick={onClose} data-autofocus>
-            Cerrar
+            {t("common.close")}
           </button>
         </>
       }
@@ -104,10 +105,10 @@ export function AccountSignedIn({ account, sync, onSignedOut, onOpenAdmin, onClo
             }}
           >
             <p className="form-error" role="alert">
-              La sesión ha caducado. Escribe tu contraseña para volver a sincronizar; tus datos siguen en este equipo.
+              {t("account.sessionExpired")}
             </p>
             <label className="field">
-              <span className="field__label">Contraseña</span>
+              <span className="field__label">{t("common.password")}</span>
               <input
                 type="password"
                 value={password}
@@ -116,32 +117,31 @@ export function AccountSignedIn({ account, sync, onSignedOut, onOpenAdmin, onClo
               />
             </label>
             <button type="submit" className="btn btn--primary" disabled={entering || !password}>
-              {entering ? "Entrando…" : "Entrar de nuevo"}
+              {entering ? t("account.reentering") : t("account.reenter")}
             </button>
           </form>
         )}
         <dl className="facts account__facts">
-          <dt>Correo</dt>
+          <dt>{t("common.email")}</dt>
           <dd>
             {account.email}
-            {account.is_server_admin && <span className="tag tag--accent">administrador del servidor</span>}
+            {account.is_server_admin && <span className="tag tag--accent">{t("account.serverAdminTag")}</span>}
           </dd>
-          <dt>Este equipo</dt>
+          <dt>{t("account.thisDevice")}</dt>
           <dd>{account.device_name}</dd>
-          <dt>Huella de tu clave</dt>
+          <dt>{t("account.yourFingerprint")}</dt>
           <dd>
             <span className="mono fingerprint">{account.key_fingerprint ?? "—"}</span>
             <span className="muted field__hint account__hint">
-              Tus compañeros de team ven esta misma huella junto a tu correo: comparadla por otro
-              canal para comprobar que nadie se hace pasar por ti.
+              {t("account.fingerprintHint")}
             </span>
           </dd>
-          <dt>Servidor</dt>
+          <dt>{t("common.server")}</dt>
           <dd className="mono fingerprint">{sync.server ?? "—"}</dd>
         </dl>
 
         <section className="account__section">
-          <h3>Sincronización</h3>
+          <h3>{t("account.syncHeading")}</h3>
           <div className="account__sync">
             <SyncIndicator status={sync} />
             <button
@@ -150,7 +150,7 @@ export function AccountSignedIn({ account, sync, onSignedOut, onOpenAdmin, onClo
               disabled={sync.state === "syncing"}
               onClick={syncNow}
             >
-              <IconRefresh /> Sincronizar ahora
+              <IconRefresh /> {t("account.syncNow")}
             </button>
           </div>
           {sync.message && (
@@ -159,28 +159,28 @@ export function AccountSignedIn({ account, sync, onSignedOut, onOpenAdmin, onClo
             </p>
           )}
           <dl className="facts account__facts">
-            <dt>Cambios pendientes</dt>
-            <dd>{sync.pending === 0 ? "Ninguno" : `${sync.pending} sin subir`}</dd>
-            <dt>Conflictos</dt>
+            <dt>{t("account.pendingChanges")}</dt>
+            <dd>{sync.pending === 0 ? t("common.none") : t("account.pendingCount", { count: sync.pending })}</dd>
+            <dt>{t("account.conflicts")}</dt>
             <dd>
               {sync.conflicts === 0
-                ? "Ninguno"
-                : `${sync.conflicts} ${sync.conflicts === 1 ? "versión local descartada" : "versiones locales descartadas"}`}
+                ? t("common.none")
+                : t("account.conflictsDiscarded", { count: sync.conflicts })}
             </dd>
-            <dt>Última sincronización</dt>
-            <dd>{sync.last_sync === null ? "Todavía no" : relativeTime(sync.last_sync)}</dd>
+            <dt>{t("account.lastSync")}</dt>
+            <dd>{sync.last_sync === null ? t("account.notYet") : relativeTime(sync.last_sync)}</dd>
           </dl>
         </section>
 
         {account.is_server_admin && (
           <section className="account__section">
-            <h3>Administración del servidor</h3>
+            <h3>{t("admin.title")}</h3>
             <div className="account__sync">
               <span className="muted">
-                Da de alta usuarios con una contraseña temporal y asígnalos a tus teams.
+                {t("account.adminHint")}
               </span>
               <button type="button" className="btn btn--sm" onClick={onOpenAdmin}>
-                <IconSettings /> Usuarios y teams…
+                <IconSettings /> {t("account.usersAndTeams")}
               </button>
             </div>
           </section>
@@ -189,18 +189,12 @@ export function AccountSignedIn({ account, sync, onSignedOut, onOpenAdmin, onClo
         {blocked ? (
           <div className="alert alert--danger account__blocked" role="alert">
             <p>
-              <strong>No se ha cerrado la sesión.</strong> {blocked.message}
+              <strong>{t("account.notSignedOut")}</strong> {blocked.message}
             </p>
-            <p>
-              Si la cierras ahora,{" "}
-              {blocked.pending === 1
-                ? "el cambio sin sincronizar se perderá"
-                : `los ${blocked.pending} cambios sin sincronizar se perderán`}{" "}
-              para siempre: no hay copia en el servidor ni en ningún otro equipo.
-            </p>
+            <p>{t("account.loseChanges", { count: blocked.pending })}</p>
             <div className="account__blocked-actions">
               <button type="button" className="btn btn--sm" onClick={() => setBlocked(null)}>
-                Cancelar
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
@@ -208,14 +202,13 @@ export function AccountSignedIn({ account, sync, onSignedOut, onOpenAdmin, onClo
                 disabled={leaving}
                 onClick={() => void logout(true)}
               >
-                {leaving ? "Cerrando sesión…" : "Cerrar sesión y perder los cambios"}
+                {leaving ? t("common.signingOut") : t("account.signOutAndLose")}
               </button>
             </div>
           </div>
         ) : (
           <p className="muted field__hint">
-            Al cerrar sesión se borran de este equipo los datos de la cuenta; siguen en el servidor
-            y vuelven al iniciar sesión.
+            {t("account.signOutHint")}
           </p>
         )}
       </div>

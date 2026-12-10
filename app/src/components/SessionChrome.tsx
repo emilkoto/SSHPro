@@ -1,6 +1,8 @@
 // Piezas comunes a los paneles de sesión (terminal y SFTP): progreso de conexión,
-// avisos de huella y de secreto, y la barra de sesión cerrada.
+// avisos de huella y de secreto, la barra de sesión cerrada y el agarre de la cabecera.
+import type { MouseEvent, PointerEvent } from "react";
 import type { HostKeyPromptEvent, SecretPromptEvent, SessionStage } from "../ipc";
+import { t } from "../i18n";
 import { IconRefresh } from "../icons";
 import { stageText, type Closed } from "../useSession";
 import { HostKeyDialog, SecretDialog } from "./Prompts";
@@ -35,7 +37,7 @@ export function SessionOverlay(p: OverlayProps) {
               <div className="muted">{stageText(p.status?.stage ?? null, p.status?.label ?? null)}</div>
             </div>
             <button className="btn btn--sm" onClick={p.onCancel}>
-              Cancelar
+              {t("common.cancel")}
             </button>
           </div>
         </div>
@@ -69,17 +71,42 @@ export function ClosedBar({
   return (
     <div className={`closed-bar${closed.reason ? " closed-bar--error" : ""}`} role="status">
       <div className="closed-bar__text">
-        <strong>Sesión cerrada</strong>
+        <strong>{t("session.closed")}</strong>
         <span>
           {closed.reason ??
             (closed.exit_status !== null
-              ? `El servidor terminó la sesión (código de salida ${closed.exit_status}).`
-              : "La conexión ha terminado.")}
+              ? t("session.closedExit", { code: closed.exit_status })
+              : t("session.closedPlain"))}
         </span>
       </div>
       <button className="btn btn--primary btn--sm" onClick={onReconnect} autoFocus={autoFocus}>
-        <IconRefresh /> Reconectar
+        <IconRefresh /> {t("session.reconnect")}
       </button>
     </div>
   );
+}
+
+/**
+ * Eventos de la cabecera de un panel (`.pane-head`): se arrastra desde ella (no desde sus
+ * botones) para mover el panel, y el clic derecho abre el menú con las mismas acciones.
+ */
+export function paneHeadProps(
+  onPointerDown: (e: PointerEvent) => void,
+  onMenu: (e: MouseEvent) => void,
+) {
+  const onControl = (e: MouseEvent) => (e.target as HTMLElement).closest("button, input") !== null;
+  return {
+    onPointerDown: (e: PointerEvent) => {
+      if (!onControl(e)) onPointerDown(e);
+    },
+    // Pulsar la cabecera del panel que tiene el teclado no se lo quita.
+    onMouseDown: (e: MouseEvent) => {
+      const pane = e.currentTarget.parentElement;
+      if (!onControl(e) && pane?.contains(document.activeElement)) e.preventDefault();
+    },
+    onContextMenu: (e: MouseEvent) => {
+      e.preventDefault();
+      onMenu(e);
+    },
+  };
 }

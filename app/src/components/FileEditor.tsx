@@ -21,9 +21,10 @@ import {
   keymap,
   lineNumbers,
 } from "@codemirror/view";
-import { tags as t } from "@lezer/highlight";
+import { tags } from "@lezer/highlight";
 import { errorMessage } from "../ipc";
 import { detectLanguage } from "../editorLanguages";
+import { t } from "../i18n";
 import { IconDownload, IconFileText, IconSearch, IconWrap } from "../icons";
 import { isMac } from "../shortcuts";
 import { baseName, formatBytes } from "../sftpUtil";
@@ -111,46 +112,47 @@ const theme = EditorView.theme(
 
 // Mismos tonos que el tema del terminal.
 const highlight = HighlightStyle.define([
-  { tag: [t.comment, t.meta], color: "#6b7385", fontStyle: "italic" },
-  { tag: [t.keyword, t.modifier, t.operatorKeyword, t.controlKeyword], color: "#c58af0" },
-  { tag: [t.string, t.special(t.string), t.regexp], color: "#6fd49b" },
-  { tag: [t.number, t.bool, t.null, t.atom], color: "#e6c170" },
-  { tag: [t.propertyName, t.attributeName], color: "#6ea8f2" },
-  { tag: [t.definition(t.variableName), t.function(t.variableName), t.function(t.propertyName)], color: "#93c0ff" },
-  { tag: [t.typeName, t.className, t.namespace, t.tagName], color: "#5fcfd6" },
-  { tag: [t.variableName, t.labelName], color: "#dfe3ea" },
-  { tag: [t.operator, t.punctuation, t.separator, t.bracket], color: "#9aa1b2" },
-  { tag: [t.heading, t.strong], color: "#e6e8ee", fontWeight: "600" },
-  { tag: t.emphasis, fontStyle: "italic" },
-  { tag: [t.link, t.url], color: "#6ea8f2", textDecoration: "underline" },
-  { tag: t.invalid, color: "#ff6b70" },
+  { tag: [tags.comment, tags.meta], color: "#6b7385", fontStyle: "italic" },
+  { tag: [tags.keyword, tags.modifier, tags.operatorKeyword, tags.controlKeyword], color: "#c58af0" },
+  { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "#6fd49b" },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "#e6c170" },
+  { tag: [tags.propertyName, tags.attributeName], color: "#6ea8f2" },
+  { tag: [tags.definition(tags.variableName), tags.function(tags.variableName), tags.function(tags.propertyName)], color: "#93c0ff" },
+  { tag: [tags.typeName, tags.className, tags.namespace, tags.tagName], color: "#5fcfd6" },
+  { tag: [tags.variableName, tags.labelName], color: "#dfe3ea" },
+  { tag: [tags.operator, tags.punctuation, tags.separator, tags.bracket], color: "#9aa1b2" },
+  { tag: [tags.heading, tags.strong], color: "#e6e8ee", fontWeight: "600" },
+  { tag: tags.emphasis, fontStyle: "italic" },
+  { tag: [tags.link, tags.url], color: "#6ea8f2", textDecoration: "underline" },
+  { tag: tags.invalid, color: "#ff6b70" },
 ]);
 
-// Textos de la búsqueda de CodeMirror en español.
-const phrases = EditorState.phrases.of({
-  Find: "Buscar",
-  Replace: "Reemplazar",
-  next: "siguiente",
-  previous: "anterior",
-  all: "todas",
-  "match case": "mayúsculas",
-  regexp: "expresión regular",
-  "by word": "palabra completa",
-  replace: "reemplazar",
-  "replace all": "reemplazar todo",
-  close: "cerrar",
-  "current match": "coincidencia actual",
-  "on line": "en la línea",
-  "Go to line": "Ir a la línea",
-  go: "ir",
-  "Folded lines": "Líneas plegadas",
-  "Unfolded lines": "Líneas desplegadas",
-  to: "a",
-  "folded code": "código plegado",
-  unfold: "desplegar",
-  "Fold line": "Plegar línea",
-  "Unfold line": "Desplegar línea",
-});
+// Textos de la búsqueda de CodeMirror en el idioma activo al abrir el editor.
+const phrases = () =>
+  EditorState.phrases.of({
+    Find: t("editor.cm.find"),
+    Replace: t("editor.cm.replaceField"),
+    next: t("editor.cm.next"),
+    previous: t("editor.cm.previous"),
+    all: t("editor.cm.all"),
+    "match case": t("editor.cm.matchCase"),
+    regexp: t("editor.cm.regexp"),
+    "by word": t("editor.cm.byWord"),
+    replace: t("editor.cm.replace"),
+    "replace all": t("editor.cm.replaceAll"),
+    close: t("editor.cm.close"),
+    "current match": t("editor.cm.currentMatch"),
+    "on line": t("editor.cm.onLine"),
+    "Go to line": t("editor.cm.goToLine"),
+    go: t("editor.cm.go"),
+    "Folded lines": t("editor.cm.foldedLines"),
+    "Unfolded lines": t("editor.cm.unfoldedLines"),
+    to: t("editor.cm.to"),
+    "folded code": t("editor.cm.foldedCode"),
+    unfold: t("editor.cm.unfold"),
+    "Fold line": t("editor.cm.foldLine"),
+    "Unfold line": t("editor.cm.unfoldLine"),
+  });
 
 type Loaded = { size: number; crlf: boolean };
 
@@ -253,7 +255,7 @@ export default function FileEditor({ path, read, write, onSaved, onDownload, onC
             EditorState.allowMultipleSelections.of(true),
             EditorState.tabSize.of(4),
             indentUnit.of("  "),
-            phrases,
+            phrases(),
             theme,
             syntaxHighlighting(highlight),
             wrapCompartment.of(wrapRef.current ? EditorView.lineWrapping : []),
@@ -368,7 +370,13 @@ export default function FileEditor({ path, read, write, onSaved, onDownload, onC
 
   const name = baseName(path);
   const ready = loaded !== null;
-  const status = saving ? "Guardando…" : dirty ? "Sin guardar" : savedAt !== null ? "Guardado" : null;
+  const status = saving
+    ? t("common.saving")
+    : dirty
+      ? t("editor.status.unsaved")
+      : savedAt !== null
+        ? t("editor.status.saved")
+        : null;
 
   return (
     <>
@@ -384,11 +392,9 @@ export default function FileEditor({ path, read, write, onSaved, onDownload, onC
             <div className="editor__status" aria-live="polite">
               {ready && (
                 <>
-                  <span>{language?.label ?? "Texto"}</span>
-                  <span>
-                    Lín. {cursor.line}, col. {cursor.col}
-                  </span>
-                  {loaded.crlf && <span title="Finales de línea de Windows (se conservan)">CRLF</span>}
+                  <span>{language?.label ?? t("editor.plainText")}</span>
+                  <span>{t("editor.position", { line: cursor.line, col: cursor.col })}</span>
+                  {loaded.crlf && <span title={t("editor.crlfTitle")}>CRLF</span>}
                   <span>{formatBytes(loaded.size)}</span>
                   {status && (
                     <span className={`editor__state${dirty && !saving ? " editor__state--dirty" : ""}`}>
@@ -402,16 +408,16 @@ export default function FileEditor({ path, read, write, onSaved, onDownload, onC
               <>
                 <button
                   className="icon-btn"
-                  title={`Buscar (${MOD}F)`}
-                  aria-label="Buscar en el archivo"
+                  title={t("editor.search", { shortcut: `${MOD}F` })}
+                  aria-label={t("editor.searchAria")}
                   onClick={openSearch}
                 >
                   <IconSearch size={14} />
                 </button>
                 <button
                   className={`icon-btn${wrap ? " is-on" : ""}`}
-                  title="Ajustar líneas largas"
-                  aria-label="Ajustar líneas largas"
+                  title={t("editor.wrap")}
+                  aria-label={t("editor.wrap")}
                   aria-pressed={wrap}
                   onClick={toggleWrap}
                 >
@@ -420,16 +426,16 @@ export default function FileEditor({ path, read, write, onSaved, onDownload, onC
               </>
             )}
             <button className="btn" onClick={requestClose}>
-              Cerrar
+              {t("common.close")}
             </button>
             {ready && (
               <button
                 className="btn btn--primary"
                 disabled={!dirty || saving}
-                title={`Guardar (${MOD}S)`}
+                title={t("editor.saveShortcut", { shortcut: `${MOD}S` })}
                 onClick={() => void save()}
               >
-                {saving ? "Guardando…" : "Guardar"}
+                {saving ? t("common.saving") : t("common.save")}
               </button>
             )}
           </>
@@ -438,23 +444,23 @@ export default function FileEditor({ path, read, write, onSaved, onDownload, onC
         <div className="editor">
           {saveError && (
             <div className="alert alert--danger editor__alert" role="alert">
-              <strong>No se pudo guardar.</strong> {saveError}
+              <strong>{t("editor.saveFailed")}</strong> {saveError}
             </div>
           )}
           {!ready && !loadError && (
             <div className="editor__center" role="status">
               <span className="spinner" aria-hidden="true" />
-              <span className="muted">Abriendo {name}…</span>
+              <span className="muted">{t("editor.opening", { name })}</span>
             </div>
           )}
           {loadError && (
             <div className="editor__center" role="alert">
               <IconFileText size={32} />
-              <strong>No se puede abrir «{name}» en el editor</strong>
+              <strong>{t("editor.cannotOpen", { name })}</strong>
               <span className="muted editor__reason">{loadError}</span>
               <div className="editor__actions">
                 <button className="btn" onClick={() => setAttempt((n) => n + 1)}>
-                  Reintentar
+                  {t("common.retry")}
                 </button>
                 <button
                   className="btn btn--primary"
@@ -464,7 +470,7 @@ export default function FileEditor({ path, read, write, onSaved, onDownload, onC
                     onClose();
                   }}
                 >
-                  <IconDownload /> Descargar
+                  <IconDownload /> {t("sftp.download")}
                 </button>
               </div>
             </div>
@@ -475,16 +481,16 @@ export default function FileEditor({ path, read, write, onSaved, onDownload, onC
 
       {asking === "close" && (
         <Modal
-          title="Cambios sin guardar"
+          title={t("editor.unsavedTitle")}
           width={420}
           onClose={() => setAsking(null)}
           footer={
             <>
               <button className="btn" onClick={() => setAsking(null)}>
-                Seguir editando
+                {t("editor.keepEditing")}
               </button>
               <button className="btn btn--danger-outline" onClick={onClose}>
-                Descartar
+                {t("editor.discard")}
               </button>
               <button
                 className="btn btn--primary"
@@ -496,13 +502,13 @@ export default function FileEditor({ path, read, write, onSaved, onDownload, onC
                   });
                 }}
               >
-                Guardar y cerrar
+                {t("editor.saveAndClose")}
               </button>
             </>
           }
         >
           <p className="modal__text">
-            «{name}» tiene cambios que no se han guardado en el servidor. ¿Qué quieres hacer?
+            {t("editor.unsavedBody", { name })}
           </p>
         </Modal>
       )}

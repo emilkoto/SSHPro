@@ -32,3 +32,19 @@ cargo test --workspace
 # App de escritorio
 cd app && npm install && npm run tauri dev
 ```
+
+## Instaladores
+
+```bash
+# macOS
+cd app && npm run tauri build -- --bundles app
+
+# Windows (x64), compilado desde macOS
+./scripts/build-windows.sh
+```
+
+El script de Windows necesita, una sola vez, `rustup target add x86_64-pc-windows-msvc`,
+`brew install llvm lld`, `cargo install --locked cargo-xwin` y Docker Desktop en marcha
+(el instalador se empaqueta con `makensis` dentro de un contenedor). Al ejecutarlo se
+acepta la licencia del SDK de Microsoft que descarga `cargo-xwin`. El resultado queda en
+`target/x86_64-pc-windows-msvc/release/bundle/nsis/` y no está firmado.

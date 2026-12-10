@@ -10,11 +10,15 @@ import {
   type ScreenPoint,
   type SessionKind,
   type SyncStatus,
+  type Team,
   type Vault,
 } from "./ipc";
+import { loadHostSort, saveHostSort, type HostSort } from "./hostSort";
+import { getLanguage, t, useLanguage } from "./i18n";
 import { IconClose, IconSplitDown, IconSplitRight, IconWindow } from "./icons";
 import { AccountDialog } from "./components/AccountDialog";
 import { AdminDialog, type AdminTab } from "./components/AdminDialog";
+import { BackupDialog } from "./components/BackupDialog";
 import { CategoryDialog } from "./components/CategoryDialog";
 import { ContextMenu, type MenuState } from "./components/ContextMenu";
 import { ForcePasswordDialog } from "./components/ForcePasswordDialog";
@@ -22,15 +26,18 @@ import { HomeView } from "./components/HomeView";
 import { HostEditor } from "./components/HostEditor";
 import { KeysDialog } from "./components/KeysDialog";
 import { ConfirmDialog } from "./components/Modal";
+import { PublishDialog } from "./components/PublishDialog";
 import { Sidebar } from "./components/Sidebar";
 import { HostPicker } from "./components/HostPicker";
 import { Settings, type SettingsSection } from "./components/Settings";
 import { TeamCreateDialog, TeamManageDialog } from "./components/TeamsDialog";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { Workspace } from "./components/Workspace";
 import { computeLayout, neighbor, type PaneId, type SplitDir } from "./layout";
 import { getSettings, updateSettings, useSettings } from "./settings";
 import { matchCommand, type Command } from "./shortcuts";
 import { detachPane, isTabTransfer, type TabTransfer } from "./tabTransfer";
+import { useUpdater } from "./updater";
 import type { TabState } from "./useSession";
 import {
   activate,
@@ -60,6 +67,8 @@ const paneTitle = (host: Host, endpointId: Id | null): string => {
 type Dialog =
   | { kind: "host"; host: Host | null; categoryId: Id | null }
   | { kind: "category"; category: Category | null; parentId: Id | null }
+  | { kind: "backup" }
+  | { kind: "publish"; host: Host }
   | { kind: "admin"; tab: AdminTab }
   // `teamId` ausente = el team seleccionado. `fromAdmin`: al cerrar se vuelve al panel de administración.
   | { kind: "team"; mode: "create" | "manage"; teamId?: Id; fromAdmin?: boolean }
@@ -98,14 +107,18 @@ const TITLE_SUFFIX = ` — ${APP_TITLE}`;
 /** Cómo nombrar otra ventana en un menú, a partir de su título. */
 const windowName = (title: string): string =>
   title.endsWith(TITLE_SUFFIX)
-    ? `la ventana de «${title.slice(0, -TITLE_SUFFIX.length)}»`
-    : "la ventana sin sesiones";
+    ? t("windows.named", { title: title.slice(0, -TITLE_SUFFIX.length) })
+    : t("windows.empty");
 
 export function App() {
+  // Suscribe la raíz al idioma: al cambiarlo se repinta todo el árbol.
+  const language = useLanguage();
   const [vault, setVault] = useState<Vault | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** Aviso de algo que salió bien y no se ve en pantalla (p. ej. un host copiado a otro team). */
+  const [okNotice, setOkNotice] = useState<string | null>(null);
   const [ws, setWs] = useState<WorkspaceState>(emptyWorkspace);
   /** Buscador de hosts abierto, y dónde irá la pestaña que se elija. */
   const [picker, setPicker] = useState<{ place: Place } | null>(null);
@@ -124,6 +137,8 @@ export function App() {
   const [account, setAccount] = useState<AccountState | null>(null);
   const [sync, setSync] = useState<SyncStatus | null>(null);
   const [teamId, setTeamId] = useState<Id | null>(() => localStorage.getItem(TEAM_KEY));
+  const [sort, setSort] = useState<HostSort>(loadHostSort);
+  const updater = useUpdater();
   const narrow = useMediaQuery(COMPACT_QUERY);
   const narrowRef = useRef(narrow);
   narrowRef.current = narrow;
@@ -163,8 +178,17 @@ export function App() {
     ]);
   }, [reload]);
 
+  // El núcleo traduce sus propios mensajes y diálogos nativos: se le dice el idioma antes de
+  // la primera carga y cada vez que cambia.
+  const coreLanguage = useRef<Promise<void> | null>(null);
   useEffect(() => {
-    void reloadSession();
+    coreLanguage.current = backend.appSetLanguage(language).catch(() => {});
+  }, [language]);
+
+  useEffect(() => {
+    void (coreLanguage.current ?? backend.appSetLanguage(getLanguage()).catch(() => {})).then(
+      () => reloadSession(),
+    );
     backend.appInfo().then(setInfo, () => setInfo(null));
   }, [reloadSession]);
 
@@ -199,6 +223,11 @@ export function App() {
     setDialog(null);
   }, [mustChangePassword]);
 
+  const changeSort = useCallback((next: HostSort) => {
+    setSort(next);
+    saveHostSort(next);
+  }, []);
+
   const selectTeam = useCallback((id: Id) => {
     setTeamId(id);
     localStorage.setItem(TEAM_KEY, id);
@@ -216,6 +245,12 @@ export function App() {
     const t = window.setTimeout(() => setNotice(null), 6000);
     return () => window.clearTimeout(t);
   }, [notice]);
+
+  useEffect(() => {
+    if (!okNotice) return;
+    const t = window.setTimeout(() => setOkNotice(null), 6000);
+    return () => window.clearTimeout(t);
+  }, [okNotice]);
 
   const setSidebarCollapsed = useCallback((value: boolean) => {
     setOverlay(false);
@@ -277,9 +312,9 @@ export function App() {
       }
       setDialog({
         kind: "confirm",
-        title: "Cerrar la pestaña",
-        message: `«${pane.title}» está conectada. Al cerrar la pestaña se corta la sesión.`,
-        confirmLabel: "Cerrar y desconectar",
+        title: t("tabs.close.title"),
+        message: t("tabs.close.message", { title: pane.title }),
+        confirmLabel: t("tabs.close.confirm"),
         run: async () => closeTab(paneId),
       });
     },
@@ -436,23 +471,23 @@ export function App() {
           ...(alone
             ? []
             : [
-                { label: "Mover a la derecha", icon: <IconSplitRight />, onSelect: toSide("right") },
-                { label: "Mover abajo", icon: <IconSplitDown />, onSelect: toSide("bottom") },
+                { label: t("dock.moveRight"), icon: <IconSplitRight />, onSelect: toSide("right") },
+                { label: t("dock.moveDown"), icon: <IconSplitDown />, onSelect: toSide("bottom") },
                 { kind: "separator" } as const,
               ]),
           {
-            label: "Mover a una ventana nueva",
+            label: t("tabs.toNewWindow"),
             icon: <IconWindow />,
             onSelect: () => void moveTab(pane, { at: null }),
           },
           ...windows
             .filter((w) => !w.current)
             .map((w) => ({
-              label: `Mover a ${windowName(w.title)}`,
+              label: t("tabs.toWindow", { window: windowName(w.title) }),
               onSelect: () => void moveTab(pane, { window: w.label }),
             })),
           { kind: "separator" },
-          { label: "Cerrar pestaña", icon: <IconClose />, onSelect: () => requestClose(pane) },
+          { label: t("dock.closeTab"), icon: <IconClose />, onSelect: () => requestClose(pane) },
         ],
       });
     },
@@ -561,12 +596,24 @@ export function App() {
     );
   }, []);
 
+  const duplicateHost = (host: Host) => {
+    backend.hostDuplicate(host.id, t("app.copyName", { name: host.name })).then(upsertHost, (e) =>
+      setNotice(errorMessage(e)),
+    );
+  };
+
+  const moveHost = (host: Host, categoryId: Id | null) => {
+    backend.hostSetCategory(host.id, categoryId).then(upsertHost, (e) =>
+      setNotice(errorMessage(e)),
+    );
+  };
+
   const askDeleteHost = (host: Host) =>
     setDialog({
       kind: "confirm",
-      title: "Eliminar host",
-      message: `¿Eliminar «${host.name}»? Esta acción no se puede deshacer.`,
-      confirmLabel: "Eliminar",
+      title: t("app.deleteHost.title"),
+      message: t("app.deleteHost.message", { name: host.name }),
+      confirmLabel: t("common.delete"),
       run: async () => {
         await backend.hostDelete(host.id);
         await reload();
@@ -576,9 +623,9 @@ export function App() {
   const askDeleteCategory = (category: Category) =>
     setDialog({
       kind: "confirm",
-      title: "Eliminar categoría",
-      message: `¿Eliminar la categoría «${category.name}»? Sus hosts y subcategorías pasarán al nivel superior.`,
-      confirmLabel: "Eliminar",
+      title: t("app.deleteCategory.title"),
+      message: t("app.deleteCategory.message", { name: category.name }),
+      confirmLabel: t("common.delete"),
       run: async () => {
         await backend.categoryDelete(category.id);
         await reload();
@@ -600,19 +647,20 @@ export function App() {
         <h1>SSHPro</h1>
         {loadError ? (
           <>
-            <p className="splash__error">No se pudo contactar con el núcleo: {loadError}</p>
+            <p className="splash__error">{t("app.coreError", { error: loadError })}</p>
             <button className="btn" onClick={() => void reload()}>
-              Reintentar
+              {t("common.retry")}
             </button>
           </>
         ) : (
-          <p>Cargando…</p>
+          <p>{t("common.loading")}</p>
         )}
       </main>
     );
   }
 
   const readonly = team?.role === "readonly";
+  const writableTeams: Team[] = vault.teams.filter((other) => other.role !== "readonly");
   const hostActions = {
     onOpenHost: openHost,
     onOpenSftp: openSftp,
@@ -620,6 +668,9 @@ export function App() {
       ? undefined
       : (host: Host) => setDialog({ kind: "host", host, categoryId: host.category_id }),
     onDeleteHost: readonly ? undefined : askDeleteHost,
+    onDuplicateHost: readonly ? undefined : duplicateHost,
+    onPublishHost: readonly ? undefined : (host: Host) => setDialog({ kind: "publish", host }),
+    publishTeams: writableTeams,
     onOpenHostInSplit: ws.panes.length > 0 ? openHostInSplit : undefined,
   };
   const newHost = (categoryId: Id | null) => setDialog({ kind: "host", host: null, categoryId });
@@ -634,7 +685,22 @@ export function App() {
   const closeTeamDialog = () =>
     setDialog(teamDialog?.fromAdmin ? { kind: "admin", tab: "teams" } : null);
 
-  const footer = info ? `SSHPro ${info.version} · núcleo ${info.core_version}` : "SSHPro";
+  // Reiniciar corta las sesiones abiertas (terminales y SFTP): se avisa antes de instalar.
+  const openSessions = ws.panes.length;
+  const installUpdate = () => {
+    if (openSessions === 0) return updater.start();
+    setDialog({
+      kind: "confirm",
+      title: t("update.install"),
+      message: t("update.confirm.message", { count: openSessions }),
+      confirmLabel: t("update.install"),
+      run: async () => updater.start(),
+    });
+  };
+
+  const footer = info
+    ? t("app.footer", { version: info.version, core: info.core_version })
+    : "SSHPro";
 
   return (
     <div className={`app${narrow || collapsed ? " app--compact" : ""}`}>
@@ -656,6 +722,10 @@ export function App() {
         onOpenSettings={() => openSettings("general")}
         onOpenAdmin={() => setDialog({ kind: "admin", tab: "users" })}
         footer={footer}
+        version={info?.version ?? null}
+        updateVersion={updater.info?.version ?? null}
+        updateCheck={updater.manual}
+        onCheckUpdate={updater.check}
         {...hostActions}
         onNewHost={newHost}
         onNewCategory={(parentId) => setDialog({ kind: "category", category: null, parentId })}
@@ -665,9 +735,18 @@ export function App() {
         onDeleteCategory={askDeleteCategory}
         keyCount={view.keys.length}
         onOpenKeys={() => openSettings("keys")}
+        onMoveHost={moveHost}
       />
 
       <main className="main">
+        {updater.visible && updater.info && (
+          <UpdateBanner
+            info={updater.info}
+            install={updater.install}
+            onInstall={installUpdate}
+            onLater={updater.dismiss}
+          />
+        )}
         <Workspace
           ws={ws}
           home={
@@ -677,6 +756,8 @@ export function App() {
               teamName={teamName}
               {...hostActions}
               onNewHost={readonly ? undefined : newHost}
+              sort={sort}
+              onSortChange={changeSort}
             />
           }
           dropTarget={dropTarget}
@@ -698,18 +779,12 @@ export function App() {
 
       {picker && (
         <HostPicker
-          vault={view}
-          hint={
-            "side" in picker.place
-              ? picker.place.side === "bottom"
-                ? "abajo"
-                : "a la derecha"
-              : null
-          }
-          onPick={(host, kind) => {
+          vault={vault}
+          sort={sort}
+          onPick={(host) => {
             const { place } = picker;
             setPicker(null);
-            openSession(host, null, kind, place);
+            openSession(host, null, "terminal", place);
           }}
           onClose={() => setPicker(null)}
         />
@@ -751,6 +826,7 @@ export function App() {
           onSection={setSettingsPage}
           onClose={() => setSettingsPage(null)}
           about={footer}
+          onOpenBackup={() => setDialog({ kind: "backup" })}
           keys={
             <KeysDialog
               keys={view.keys}
@@ -776,9 +852,25 @@ export function App() {
                 onClose={() => setSettingsPage(null)}
               />
             ) : (
-              <p className="muted">Cargando la cuenta…</p>
+              <p className="muted">{t("common.loading")}</p>
             )
           }
+        />
+      )}
+      {dialog?.kind === "backup" && (
+        <BackupDialog teams={vault.teams} onImported={reload} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.kind === "publish" && (
+        <PublishDialog
+          host={dialog.host}
+          teams={writableTeams.filter((other) => other.id !== dialog.host.team_id)}
+          onPublished={(copy, target) => {
+            upsertHost(copy);
+            setDialog(null);
+            setOkNotice(t("app.published", { name: copy.name, team: target.name }));
+            void reload(); // la clave copiada
+          }}
+          onClose={() => setDialog(null)}
         />
       )}
       {dialog?.kind === "admin" && account?.signed_in && account.is_server_admin && (
@@ -837,10 +929,18 @@ export function App() {
 
       {tabMenu && <ContextMenu menu={tabMenu} onClose={() => setTabMenu(null)} />}
 
+      {okNotice && !notice && (
+        <div className="toast toast--info" role="status">
+          <span>{okNotice}</span>
+          <button className="icon-btn" aria-label={t("common.closeNotice")} onClick={() => setOkNotice(null)}>
+            <IconClose size={12} />
+          </button>
+        </div>
+      )}
       {notice && (
         <div className="toast" role="alert">
           <span>{notice}</span>
-          <button className="icon-btn" aria-label="Cerrar aviso" onClick={() => setNotice(null)}>
+          <button className="icon-btn" aria-label={t("common.closeNotice")} onClick={() => setNotice(null)}>
             <IconClose size={12} />
           </button>
         </div>

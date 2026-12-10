@@ -20,7 +20,9 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::error::{CoreError, Result};
+use crate::i18n::tr;
 use crate::session::{Emit, SessionEvent};
+use crate::trf;
 
 /// Largest file the text editor opens.
 pub const MAX_TEXT_BYTES: u64 = 2 * 1024 * 1024;
@@ -174,7 +176,10 @@ impl Sftp {
 
     pub async fn rename(&self, from: &str, to: &str) -> Result<()> {
         if self.session.try_exists(to).await.unwrap_or(false) {
-            return Err(CoreError::Sftp(format!("Ya existe «{to}»")));
+            return Err(CoreError::Sftp(trf!(
+                "Ya existe «{to}»",
+                "\"{to}\" already exists"
+            )));
         }
         self.session
             .rename(from, to)
@@ -195,7 +200,11 @@ impl Sftp {
         Box::pin(async move {
             if depth > MAX_DEPTH {
                 return Err(CoreError::Sftp(
-                    "La carpeta es demasiado profunda".to_string(),
+                    tr(
+                        "La carpeta es demasiado profunda",
+                        "The folder is nested too deeply",
+                    )
+                    .to_string(),
                 ));
             }
             // Not following links: deleting a link must not delete its target.
@@ -234,12 +243,19 @@ impl Sftp {
             .await
             .map_err(|e| failure(e, path))?;
         if meta.file_type().is_dir() {
-            return Err(CoreError::Sftp("Es una carpeta, no un archivo".to_string()));
+            return Err(CoreError::Sftp(
+                tr(
+                    "Es una carpeta, no un archivo",
+                    "It is a folder, not a file",
+                )
+                .to_string(),
+            ));
         }
         let size = meta.size.unwrap_or(0);
         if size > MAX_TEXT_BYTES {
-            return Err(CoreError::Sftp(format!(
+            return Err(CoreError::Sftp(trf!(
                 "El archivo es demasiado grande para el editor ({} MiB como máximo)",
+                "The file is too large for the editor ({} MiB at most)",
                 MAX_TEXT_BYTES / (1024 * 1024)
             )));
         }
@@ -254,14 +270,29 @@ impl Sftp {
         file.take(MAX_TEXT_BYTES + 1)
             .read_to_end(&mut bytes)
             .await
-            .map_err(|e| CoreError::Sftp(format!("No se pudo leer el archivo: {e}")))?;
+            .map_err(|e| {
+                CoreError::Sftp(trf!(
+                    "No se pudo leer el archivo: {e}",
+                    "Could not read the file: {e}"
+                ))
+            })?;
         if bytes.len() as u64 > MAX_TEXT_BYTES {
             return Err(CoreError::Sftp(
-                "El archivo es demasiado grande para el editor".to_string(),
+                tr(
+                    "El archivo es demasiado grande para el editor",
+                    "The file is too large for the editor",
+                )
+                .to_string(),
             ));
         }
         let content = String::from_utf8(bytes).map_err(|_| {
-            CoreError::Sftp("El archivo no es texto (UTF-8): no se puede editar".to_string())
+            CoreError::Sftp(
+                tr(
+                    "El archivo no es texto (UTF-8): no se puede editar",
+                    "The file is not text (UTF-8): it cannot be edited",
+                )
+                .to_string(),
+            )
         })?;
         Ok(TextFile {
             content,
@@ -281,7 +312,12 @@ impl Sftp {
             )
             .await
             .map_err(|e| failure(e, path))?;
-        let io = |e: std::io::Error| CoreError::Sftp(format!("No se pudo guardar el archivo: {e}"));
+        let io = |e: std::io::Error| {
+            CoreError::Sftp(trf!(
+                "No se pudo guardar el archivo: {e}",
+                "Could not save the file: {e}"
+            ))
+        };
         file.write_all(content.as_bytes()).await.map_err(io)?;
         file.shutdown().await.map_err(io)
     }
@@ -432,8 +468,9 @@ impl Sftp {
                     .await
                     .is_ok_and(|m| m.file_type().is_dir());
                 if !exists {
-                    return Err(CoreError::Sftp(format!(
-                        "No se pudo crear la carpeta «{path}»"
+                    return Err(CoreError::Sftp(trf!(
+                        "No se pudo crear la carpeta «{path}»",
+                        "Could not create the folder \"{path}\""
                     )));
                 }
             }
@@ -447,9 +484,13 @@ impl Sftp {
     }
 
     async fn upload_file(&self, local: &Path, remote: &str, progress: &mut Progress) -> Result<()> {
-        let mut source = tokio::fs::File::open(local)
-            .await
-            .map_err(|e| CoreError::Sftp(format!("No se pudo leer «{}»: {e}", local.display())))?;
+        let mut source = tokio::fs::File::open(local).await.map_err(|e| {
+            CoreError::Sftp(trf!(
+                "No se pudo leer «{}»: {e}",
+                "Could not read \"{}\": {e}",
+                local.display()
+            ))
+        })?;
         let mut target = self
             .session
             .open_with_flags(
@@ -458,7 +499,12 @@ impl Sftp {
             )
             .await
             .map_err(|e| failure(e, remote))?;
-        let io = |e: std::io::Error| CoreError::Sftp(format!("Error al subir «{remote}»: {e}"));
+        let io = |e: std::io::Error| {
+            CoreError::Sftp(trf!(
+                "Error al subir «{remote}»: {e}",
+                "Error uploading \"{remote}\": {e}"
+            ))
+        };
 
         let mut buffer = vec![0u8; CHUNK];
         loop {
@@ -501,7 +547,12 @@ impl Sftp {
         progress.transfer.total = plan.files.iter().map(|f| f.2).sum();
         progress.publish();
 
-        let io = |e: std::io::Error| CoreError::Sftp(format!("No se pudo crear la carpeta: {e}"));
+        let io = |e: std::io::Error| {
+            CoreError::Sftp(trf!(
+                "No se pudo crear la carpeta: {e}",
+                "Could not create the folder: {e}"
+            ))
+        };
         tokio::fs::create_dir_all(&target).await.map_err(io)?;
         for dir in &plan.dirs {
             tokio::fs::create_dir_all(target.join(dir))
@@ -528,7 +579,11 @@ impl Sftp {
         Box::pin(async move {
             if depth > MAX_DEPTH {
                 return Err(CoreError::Sftp(
-                    "La carpeta es demasiado profunda".to_string(),
+                    tr(
+                        "La carpeta es demasiado profunda",
+                        "The folder is nested too deeply",
+                    )
+                    .to_string(),
                 ));
             }
             let entries = self
@@ -573,7 +628,12 @@ impl Sftp {
             .open(remote)
             .await
             .map_err(|e| failure(e, remote))?;
-        let io = |e: std::io::Error| CoreError::Sftp(format!("Error al descargar «{remote}»: {e}"));
+        let io = |e: std::io::Error| {
+            CoreError::Sftp(trf!(
+                "Error al descargar «{remote}»: {e}",
+                "Error downloading \"{remote}\": {e}"
+            ))
+        };
         let mut target = tokio::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -672,8 +732,13 @@ struct RemotePlan {
 /// Everything under `root` to upload. Symbolic links inside a folder are
 /// skipped (they could loop or point outside what the user chose).
 fn walk_local(root: &Path) -> Result<LocalPlan> {
-    let unreadable =
-        |e: std::io::Error| CoreError::Sftp(format!("No se pudo leer «{}»: {e}", root.display()));
+    let unreadable = |e: std::io::Error| {
+        CoreError::Sftp(trf!(
+            "No se pudo leer «{}»: {e}",
+            "Could not read \"{}\": {e}",
+            root.display()
+        ))
+    };
     let mut plan = LocalPlan::default();
     let meta = std::fs::metadata(root).map_err(unreadable)?;
     if meta.is_file() {
@@ -688,7 +753,11 @@ fn walk_local(root: &Path) -> Result<LocalPlan> {
     while let Some((dir, relative)) = pending.pop() {
         if relative.len() > MAX_DEPTH {
             return Err(CoreError::Sftp(
-                "La carpeta es demasiado profunda".to_string(),
+                tr(
+                    "La carpeta es demasiado profunda",
+                    "The folder is nested too deeply",
+                )
+                .to_string(),
             ));
         }
         plan.dirs.push(relative.clone());
@@ -766,16 +835,26 @@ fn kind_of(file_type: FileType) -> EntryKind {
 fn failure(error: SftpError, path: &str) -> CoreError {
     let reason = match &error {
         SftpError::Status(status) => match status.status_code {
-            StatusCode::NoSuchFile => "no existe".to_string(),
-            StatusCode::PermissionDenied => "permiso denegado".to_string(),
-            StatusCode::OpUnsupported => "el servidor no admite esta operación".to_string(),
-            _ if status.error_message.is_empty() => "el servidor rechazó la operación".to_string(),
+            StatusCode::NoSuchFile => tr("no existe", "does not exist").to_string(),
+            StatusCode::PermissionDenied => tr("permiso denegado", "permission denied").to_string(),
+            StatusCode::OpUnsupported => tr(
+                "el servidor no admite esta operación",
+                "the server does not support this operation",
+            )
+            .to_string(),
+            _ if status.error_message.is_empty() => tr(
+                "el servidor rechazó la operación",
+                "the server rejected the operation",
+            )
+            .to_string(),
             _ => status.error_message.clone(),
         },
-        SftpError::Timeout => "el servidor no responde".to_string(),
+        SftpError::Timeout => {
+            tr("el servidor no responde", "the server is not responding").to_string()
+        }
         other => other.to_string(),
     };
-    CoreError::Sftp(format!("«{path}»: {reason}"))
+    CoreError::Sftp(trf!("«{path}»: {reason}", "\"{path}\": {reason}"))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

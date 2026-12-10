@@ -15,7 +15,8 @@ Todo se configura con variables de entorno (plantilla en [`.env.example`](.env.e
 | `SSHPRO_LISTEN` | no (`127.0.0.1:8080`) | Dirección de escucha. |
 | `SSHPRO_DATA_DIR` | no (`./data`) | Directorio de la base de datos y las copias. |
 | `SSHPRO_TLS_CERT`, `SSHPRO_TLS_KEY` | no | Si se definen las dos, el servidor sirve HTTPS directamente (TLS 1.2 o superior). |
-| `SSHPRO_TRUST_PROXY` | no (`false`) | Con `true`, el límite de intentos usa la última entrada de `X-Forwarded-For`. Actívalo **solo** si el único camino de entrada es un proxy inverso tuyo. |
+| `SSHPRO_TRUST_PROXY` | no (`false`) | Con `true`, el límite de intentos usa la última entrada de `X-Forwarded-For` y las URL de las actualizaciones respetan `X-Forwarded-Proto`. Actívalo **solo** si el único camino de entrada es un proxy inverso tuyo. |
+| `SSHPRO_UPDATES_DIR` | no (`<SSHPRO_DATA_DIR>/updates`) | Carpeta con las actualizaciones de la app (apartado 5). Solo se lee; puede no existir. Con Docker Compose es siempre la carpeta `updates/` junto a `docker-compose.yml`. |
 
 ### Generar el pepper y el token de arranque
 
@@ -44,6 +45,27 @@ curl http://127.0.0.1:8080/healthz      # {"status":"ok","version":"..."}
 
 El contenedor corre sin privilegios (usuario 65532), con el sistema de ficheros en solo lectura y los datos en el volumen `sshpro-data`. Publica el puerto únicamente en `127.0.0.1`.
 
+### Desplegar en un servidor
+
+En el servidor hacen falta Docker con el plugin Compose y esta carpeta (`server/`); la imagen se construye allí mismo, así que no importa su arquitectura.
+
+```sh
+rsync -a --exclude data --exclude bin --exclude .env --exclude updates server/ usuario@servidor:/opt/sshpro/
+ssh usuario@servidor
+cd /opt/sshpro
+mkdir -p updates                         # actualizaciones de la app (apartado 5)
+cp .env.example .env && chmod 600 .env   # rellena SSHPRO_PEPPER y SSHPRO_BOOTSTRAP_TOKEN
+docker compose up -d --build
+```
+
+Para que los equipos lleguen por la VPN, añade en `.env` la dirección del servidor **dentro de la VPN** y vuelve a levantar:
+
+```sh
+SSHPRO_PUBLISH=10.8.0.1:8080
+```
+
+La URL que se pone en la app es entonces `http://10.8.0.1:8080`: el tráfico va en HTTP plano, protegido solo por el túnel de la VPN (y el contenido ya viaja cifrado de extremo a extremo). Para actualizar, repite el `rsync` y `docker compose up -d --build`; los datos siguen en el volumen `sshpro-data`.
+
 ### Binario
 
 ```sh
@@ -55,9 +77,9 @@ set -a; . ./.env; set +a
 
 ### HTTPS
 
-Los clientes exigen HTTPS. Dos opciones:
+Fuera de una VPN, usa siempre HTTPS. Dos opciones:
 
-1. **Proxy inverso o VPN delante** (Caddy, nginx, Traefik…): el servidor escucha en HTTP plano en loopback. Si el proxy es el único acceso, pon `SSHPRO_TRUST_PROXY=true` y asegúrate de que el proxy añade `X-Forwarded-For`.
+1. **Proxy inverso o VPN delante** (Caddy, nginx, Traefik…): el servidor escucha en HTTP plano en loopback. Si el proxy es el único acceso, pon `SSHPRO_TRUST_PROXY=true` y asegúrate de que el proxy añade `X-Forwarded-For` y `X-Forwarded-Proto`.
 2. **TLS directo**: define `SSHPRO_TLS_CERT` y `SSHPRO_TLS_KEY` (por ejemplo con un certificado de vuestra CA interna, que luego se carga en los ajustes de la app).
 
 Nunca expongas el puerto HTTP plano fuera de la máquina.
@@ -101,7 +123,58 @@ Reglas:
 
 Las invitaciones del apartado anterior siguen funcionando igual; ambos caminos conviven.
 
-## 5. Copias de seguridad y restauración
+## 5. Actualizaciones de la app
+
+El servidor reparte también las actualizaciones de la app de escritorio. No las construye ni las firma: solo sirve los ficheros que dejes en una carpeta (`updates/` junto a `docker-compose.yml`; con el binario, `SSHPRO_UPDATES_DIR`, por defecto `<datos>/updates`).
+
+La carpeta contiene un `manifest.json` y los paquetes que este nombra, todos en el primer nivel:
+
+```json
+{
+  "version": "0.2.0",
+  "notes": "Texto libre",
+  "pub_date": "2026-12-04T10:00:00Z",
+  "platforms": {
+    "darwin-aarch64": { "file": "SSHPro_0.2.0_aarch64.app.tar.gz", "signature": "…" },
+    "windows-x86_64": { "file": "SSHPro_0.2.0_x64-setup.exe", "signature": "…" }
+  }
+}
+```
+
+- `version`: la versión que se ofrece. Es la app la que la compara con la instalada y decide si actualiza.
+- `platforms`: una entrada por plataforma (`<sistema>-<arquitectura>`) con el nombre del fichero y su firma (el contenido del `.sig` que genera la compilación).
+- `notes` y `pub_date` (RFC 3339) son opcionales.
+
+### Publicar una versión
+
+No hay que escribir nada de esto a mano. En el equipo donde se compila, [`scripts/make-update.sh`](../scripts/make-update.sh) genera los paquetes firmados y el `manifest.json` en `dist/updates/`; publicar es copiar el contenido de esa carpeta:
+
+```sh
+scripts/make-update.sh --notes "Qué cambia"
+rsync -a dist/updates/ usuario@servidor:/opt/sshpro/updates/
+```
+
+**No hace falta reiniciar**: el servidor lee el manifiesto en cada consulta y las apps ven la versión nueva en su siguiente comprobación. Detalles:
+
+- Crea la carpeta `updates/` antes del primer `docker compose up` (si no, la crea Docker a nombre de root y el `rsync` no podrá escribir en ella). Vacía o sin manifiesto no pasa nada: simplemente no hay actualizaciones.
+- El contenedor la monta en solo lectura y la lee como usuario sin privilegios: bastan los permisos habituales (`644` en los ficheros, `755` en la carpeta).
+- Los paquetes de versiones anteriores se pueden borrar: solo se sirven los que nombra el manifiesto actual.
+- Si el manifiesto no es válido (JSON roto, sin `version`, una entrada sin firma o con un nombre de fichero que no sea un nombre simple), el servidor lo ignora entero, responde como si no hubiera actualización y lo avisa **una vez** en el log (`update manifest unusable`). Al corregirlo se vuelve a leer solo.
+
+### Qué expone
+
+| Ruta | Respuesta |
+|---|---|
+| `GET /v1/updates/{sistema}/{arquitectura}` | `200` con la versión, la firma y la URL de descarga, o `204` si no hay nada para esa plataforma (sin manifiesto, plataforma ausente, manifiesto no válido o paquete que aún no se ha copiado). |
+| `GET /v1/updates/files/{nombre}` | El paquete, con soporte de descargas parciales. `404` para todo lo que no esté nombrado en el manifiesto actual. |
+
+Las dos son **públicas**, sin token: una app sin sesión iniciada también tiene que poder actualizarse. Llevan un límite holgado por IP. La URL de descarga se construye con el host de la propia petición, y con `https` si el servidor sirve TLS o si `SSHPRO_TRUST_PROXY=true` y el proxy envía `X-Forwarded-Proto: https`. Las descargas no están sujetas al límite de 120 s del resto de respuestas: solo se cortan si el cliente deja de recibir datos durante un minuto, así que un instalador por una VPN lenta termina.
+
+### La clave de firma no vive aquí
+
+Los paquetes se firman al compilar, con una clave privada que se queda **con quien compila**; la app lleva dentro la clave pública y rechaza cualquier paquete cuya firma no cuadre. El servidor nunca necesita esa clave privada: no la copies a él. Por eso un servidor comprometido no puede colar una actualización maliciosa; lo peor que puede hacer es no ofrecer las nuevas.
+
+## 6. Copias de seguridad y restauración
 
 El servidor hace una copia diaria con `VACUUM INTO` en `<datos>/backups/sshpro-AAAAMMDD-HHMMSS.db` (hora UTC) y conserva las **14** más recientes. Cada fichero es una base SQLite completa y coherente, tomada en caliente.
 
@@ -127,7 +200,7 @@ Usa el **mismo pepper** que tenía el servidor cuando se hizo la copia. Tras res
 - Las sesiones posteriores a la copia dejan de valer: esos usuarios vuelven a iniciar sesión.
 - Lo escrito en el servidor después de la copia y que ningún cliente conserve se pierde.
 
-## 6. Mantenimiento automático
+## 7. Mantenimiento automático
 
 Cada hora el servidor:
 
@@ -137,7 +210,7 @@ Cada hora el servidor:
 
 Las migraciones del esquema van embebidas en el binario y se aplican solas al arrancar.
 
-## 7. Seguridad: qué hace el servidor
+## 8. Seguridad: qué hace el servidor
 
 - Nunca guarda ni registra claves de autenticación, tokens ni cuerpos de petición. Guarda `HMAC-SHA256(pepper, clave)` y `SHA-256(token)`.
 - Token de acceso de 15 minutos; token de refresco por dispositivo que rota en cada uso. Reutilizar uno ya rotado revoca ese dispositivo.
@@ -145,10 +218,11 @@ Las migraciones del esquema van embebidas en el binario y se aplican solas al ar
 - `prelogin` y `login` no revelan si un correo existe, ni si una cuenta está desactivada salvo a quien presenta su contraseña correcta.
 - Los logs (JSON por stdout) solo llevan método, ruta, estado, duración e IP.
 - Quien no pertenece a un team recibe `404`, igual que si no existiera.
+- Las rutas de actualizaciones son públicas, pero solo sirven los ficheros que nombra el manifiesto; la autenticidad de una actualización la comprueba la app con la firma (apartado 5).
 
 Lo que el servidor **no** puede hacer: leer hosts, claves SSH ni nombres de team. Tampoco recuperar los datos de quien pierde su contraseña: para eso está la clave de recuperación de cada usuario. El restablecimiento por un administrador (apartado 4) devuelve el acceso a la cuenta, no a lo que estaba cifrado.
 
-## 8. Desarrollo
+## 9. Desarrollo
 
 ```sh
 gofmt -l .            # no debe imprimir nada
@@ -162,7 +236,7 @@ Estructura:
 |---|---|
 | `cmd/sshpro-server` | Arranque, servidor HTTP/TLS, apagado ordenado |
 | `internal/config` | Configuración desde el entorno |
-| `internal/httpapi` | Rutas, validación, autenticación, límite de intentos |
+| `internal/httpapi` | Rutas, validación, autenticación, límite de intentos, actualizaciones de la app |
 | `internal/store` | Contrato de persistencia (interfaz y tipos) |
 | `internal/store/sqlite` | Implementación SQLite y migraciones |
 | `internal/jobs` | Purga periódica y copias de seguridad |

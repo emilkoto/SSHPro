@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::{CoreError, Result};
+use crate::i18n::tr;
 
 pub const DEFAULT_SSH_PORT: u16 = 22;
 
@@ -49,6 +50,9 @@ pub struct SshKey {
     /// `None` when it cannot be known without the passphrase.
     pub key_type: Option<String>,
     pub fingerprint: Option<String>,
+    /// OpenSSH `authorized_keys` line, when known.
+    #[serde(default)]
+    pub public_key: Option<String>,
     pub encrypted: bool,
     #[serde(default)]
     pub passphrase_saved: bool,
@@ -72,6 +76,17 @@ pub struct Host {
     /// A password or passphrase for this host is stored in the system keychain.
     #[serde(default)]
     pub password_saved: bool,
+    /// Unix seconds of the last connection made from this device.
+    #[serde(default)]
+    pub last_connected: Option<u64>,
+}
+
+/// What an import added.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct ImportSummary {
+    pub categories: usize,
+    pub hosts: usize,
+    pub keys: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -238,33 +253,52 @@ impl HostInput {
         self.name = self.name.trim().to_string();
         self.username = self.username.trim().to_string();
         if self.name.is_empty() {
-            return Err(invalid("El nombre del host no puede estar vacío"));
+            return Err(invalid(tr(
+                "El nombre del host no puede estar vacío",
+                "The host name cannot be empty",
+            )));
         }
         if self.username.is_empty() {
-            return Err(invalid("El usuario no puede estar vacío"));
+            return Err(invalid(tr(
+                "El usuario no puede estar vacío",
+                "The username cannot be empty",
+            )));
         }
         if self.endpoints.is_empty() {
-            return Err(invalid("El host necesita al menos un endpoint"));
+            return Err(invalid(tr(
+                "El host necesita al menos un endpoint",
+                "The host needs at least one endpoint",
+            )));
         }
         for ep in &mut self.endpoints {
             ep.label = ep.label.trim().to_string();
             ep.address = ep.address.trim().to_string();
             if ep.address.is_empty() {
-                return Err(invalid("La dirección del endpoint no puede estar vacía"));
+                return Err(invalid(tr(
+                    "La dirección del endpoint no puede estar vacía",
+                    "The endpoint address cannot be empty",
+                )));
             }
             if ep.address.chars().any(char::is_whitespace) {
-                return Err(invalid(
+                return Err(invalid(tr(
                     "La dirección del endpoint no puede contener espacios",
-                ));
+                    "The endpoint address cannot contain spaces",
+                )));
             }
             if ep.port == 0 {
-                return Err(invalid("El puerto debe estar entre 1 y 65535"));
+                return Err(invalid(tr(
+                    "El puerto debe estar entre 1 y 65535",
+                    "The port must be between 1 and 65535",
+                )));
             }
         }
         if let AuthMethod::KeyFile { path } = &mut self.auth {
             *path = path.trim().to_string();
             if path.is_empty() {
-                return Err(invalid("Indica la ruta de la clave privada"));
+                return Err(invalid(tr(
+                    "Indica la ruta de la clave privada",
+                    "Enter the path to the private key",
+                )));
             }
         }
         self.tags = self

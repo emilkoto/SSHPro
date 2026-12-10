@@ -9,21 +9,25 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { backend, errorMessage, type FileEntry, type Id, type SessionEvent, type Transfer } from "../ipc";
 import { dispatchDragDrop, registerDropTarget } from "../dragDrop";
+import { startFileDrag, type FileDragPosition, type FileDrop, type FileSide } from "../fileDrag";
+import { t, tRich, type MessageKey } from "../i18n";
 import {
+  IconArrowLeft,
   IconClose,
   IconCopy,
   IconDownload,
   IconEdit,
   IconEye,
-  IconFile,
   IconFileText,
   IconFolder,
   IconFolderPlus,
   IconHome,
   IconLink,
+  IconPanels,
   IconRefresh,
   IconSftp,
   IconSplitDown,
@@ -33,7 +37,7 @@ import {
   IconUpload,
 } from "../icons";
 import type { SplitDir } from "../layout";
-import { isMac, SHORTCUT_LABEL } from "../shortcuts";
+import { SHORTCUT_LABEL } from "../shortcuts";
 import {
   baseName,
   formatBytes,
@@ -41,14 +45,17 @@ import {
   formatPermissions,
   isTextLike,
   joinPath,
+  localBaseName,
   parentPath,
   pathSegments,
 } from "../sftpUtil";
 import { registerPane, type PaneSnapshot } from "../tabTransfer";
 import { useSession, type TabState } from "../useSession";
 import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu";
+import { LocalPanel, type LocalPanelHandle } from "./LocalPanel";
 import { Modal } from "./Modal";
-import { ClosedBar, SessionOverlay } from "./SessionChrome";
+import { ClosedBar, paneHeadProps, SessionOverlay } from "./SessionChrome";
+import { compareEntries, EntryIcon, useFileSelection, type Sort, type SortKey } from "./sftpShared";
 import { TransferPanel, type TransferView } from "./TransferPanel";
 
 const FileEditor = lazy(() => import("./FileEditor"));
@@ -71,50 +78,47 @@ type Props = {
   onFocus: () => void;
   onSplit: (dir: SplitDir) => void;
   onClose: () => void;
+  /** Puntero pulsado en la cabecera: el panel se puede arrastrar desde ella. */
+  onHeadPointerDown: (e: ReactPointerEvent) => void;
+  /** Menú contextual de la cabecera (mover el panel). */
+  onHeadMenu: (e: ReactMouseEvent) => void;
   onStateChange: (state: TabState) => void;
   /** La sesión llegó a `connected` (el llavero puede haber cambiado). */
   onConnected: () => void;
 };
 
 type View = { path: string; entries: FileEntry[]; error: string | null };
-type SortKey = "name" | "size" | "modified" | "permissions";
-type Sort = { key: SortKey; asc: boolean };
 type Edit = { kind: "rename"; path: string; name: string } | { kind: "mkdir" };
 
+/** Arrastre en curso entre los dos paneles de la vista dividida. */
+type FileDrag = FileDragPosition & { source: FileSide; label: string; kind: FileEntry["kind"] | null };
+
 const HIDDEN_KEY = "sshpro.sftp.hidden";
-const NOT_CONNECTED = "La sesión SFTP no está conectada.";
-const COLUMNS: { key: SortKey; label: string; className: string }[] = [
-  { key: "name", label: "Nombre", className: "sftp-col--name" },
-  { key: "size", label: "Tamaño", className: "sftp-col--size" },
-  { key: "modified", label: "Modificado", className: "sftp-col--modified" },
-  { key: "permissions", label: "Permisos", className: "sftp-col--perms" },
-];
-
-const collator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
-
-function compare(a: FileEntry, b: FileEntry, sort: Sort): number {
-  // Las carpetas van siempre primero, como en el listado del servidor.
-  const dirs = Number(b.kind === "dir") - Number(a.kind === "dir");
-  if (dirs !== 0) return dirs;
-  let diff = 0;
-  if (sort.key === "size") diff = a.size - b.size;
-  else if (sort.key === "modified") diff = (a.modified ?? 0) - (b.modified ?? 0);
-  else if (sort.key === "permissions") diff = (a.permissions ?? 0) - (b.permissions ?? 0);
-  if (diff === 0) return collator.compare(a.name, b.name) * (sort.key === "name" && !sort.asc ? -1 : 1);
-  return sort.asc ? diff : -diff;
-}
+/** Vista dividida (este equipo ↔ servidor) activada. */
+const SPLIT_KEY = "sshpro.sftp.split";
+const notConnected = () => t("sftp.notConnected");
+const COLUMNS = [
+  { key: "name", label: "sftp.col.name", sortBy: "sftp.sortBy.name", className: "sftp-col--name" },
+  { key: "size", label: "sftp.col.size", sortBy: "sftp.sortBy.size", className: "sftp-col--size" },
+  {
+    key: "modified",
+    label: "sftp.col.modified",
+    sortBy: "sftp.sortBy.modified",
+    className: "sftp-col--modified",
+  },
+  {
+    key: "permissions",
+    label: "sftp.col.permissions",
+    sortBy: "sftp.sortBy.permissions",
+    className: "sftp-col--perms",
+  },
+] as const satisfies { key: SortKey; label: MessageKey; sortBy: MessageKey; className: string }[];
 
 function validName(name: string): string | null {
-  if (!name) return "El nombre no puede estar vacío.";
-  if (name.includes("/")) return "El nombre no puede contener «/».";
-  if (name === "." || name === "..") return "Ese nombre no es válido.";
+  if (!name) return t("sftp.name.empty");
+  if (name.includes("/")) return t("sftp.name.slash");
+  if (name === "." || name === "..") return t("sftp.name.invalid");
   return null;
-}
-
-function EntryIcon({ entry }: { entry: FileEntry }) {
-  if (entry.kind === "dir") return <IconFolder />;
-  if (entry.kind === "symlink") return <IconLink />;
-  return isTextLike(entry) ? <IconFileText /> : <IconFile />;
 }
 
 /** Campo de nombre dentro de la lista (renombrar y carpeta nueva). */
@@ -182,6 +186,8 @@ export function SftpPane({
   onFocus,
   onSplit,
   onClose,
+  onHeadPointerDown,
+  onHeadMenu,
   onStateChange,
   onConnected,
 }: Props) {
@@ -204,8 +210,9 @@ export function SftpPane({
   const [loading, setLoading] = useState(false);
   const [showHidden, setShowHidden] = useState(() => localStorage.getItem(HIDDEN_KEY) === "1");
   const [sort, setSort] = useState<Sort>({ key: "name", asc: true });
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  const [cursor, setCursor] = useState<string | null>(null);
+  const rowsRef = useRef<FileEntry[]>([]);
+  const selection = useFileSelection(rowsRef);
+  const { selected, cursor, selectOnly } = selection;
   const [edit, setEdit] = useState<Edit | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [deleting, setDeleting] = useState<FileEntry[] | null>(null);
@@ -216,8 +223,15 @@ export function SftpPane({
   const [transfers, setTransfers] = useState<TransferView[]>([]);
   const [transfersOpen, setTransfersOpen] = useState(false);
   const [dropHover, setDropHover] = useState<{ dir: string | null } | null>(null);
+  // Vista dividida: a la izquierda este equipo, a la derecha el servidor.
+  const [split, setSplit] = useState(() => localStorage.getItem(SPLIT_KEY) === "1");
+  /** Carpeta abierta en el panel local (destino de las descargas); null si no hay ninguna utilizable. */
+  const [localDir, setLocalDir] = useState<string | null>(null);
+  const [drag, setDrag] = useState<FileDrag | null>(null);
+  const splitRef = useRef<HTMLDivElement>(null);
+  const remoteRef = useRef<HTMLDivElement>(null);
+  const localRef = useRef<LocalPanelHandle>(null);
 
-  const anchorRef = useRef<string | null>(null);
   const loadSeq = useRef(0);
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -260,7 +274,7 @@ export function SftpPane({
   /** Ejecuta un comando SFTP contra la sesión viva; rechaza si no la hay. */
   const sftp = useCallback(<T,>(fn: (sessionId: Id) => Promise<T>): Promise<T> => {
     const promise = sessionRef.current;
-    if (!promise) return Promise.reject(NOT_CONNECTED);
+    if (!promise) return Promise.reject(notConnected());
     return promise.then(fn);
   }, [sessionRef]);
 
@@ -275,14 +289,9 @@ export function SftpPane({
         if (seq !== loadSeq.current) return false;
         const same = keep && viewRef.current?.path === listing.path;
         setView({ path: listing.path, entries: listing.entries, error: null });
-        if (same) {
-          const paths = new Set(listing.entries.map((e) => e.path));
-          setSelected((prev) => new Set([...prev].filter((p) => paths.has(p))));
-          setCursor((prev) => (prev !== null && paths.has(prev) ? prev : null));
-        } else {
-          setSelected(new Set());
-          setCursor(null);
-          anchorRef.current = null;
+        if (same) selection.keepOnly(new Set(listing.entries.map((e) => e.path)));
+        else {
+          selection.clear();
           listRef.current?.scrollTo({ top: 0 });
         }
         return true;
@@ -290,17 +299,17 @@ export function SftpPane({
         if (seq !== loadSeq.current) return false;
         if (keep && viewRef.current && !viewRef.current.error) {
           // Un refresco fallido no borra lo que ya se veía.
-          setNotice(`No se pudo actualizar: ${errorMessage(e)}`);
+          setNotice(t("sftp.refreshFailed", { error: errorMessage(e) }));
         } else {
           setView({ path, entries: [], error: errorMessage(e) });
-          setSelected(new Set());
-          setCursor(null);
+          selection.clear();
         }
         return false;
       } finally {
         if (seq === loadSeq.current) setLoading(false);
       }
     },
+    // Las funciones de `selection` solo usan setters y refs estables.
     [sftp],
   );
 
@@ -339,40 +348,44 @@ export function SftpPane({
   // ── Transferencias ────────────────────────────────────
 
   const onTransfer = useCallback(
-    (t: Transfer) => {
+    (transfer: Transfer) => {
       const now = performance.now();
       let speed: number | null = null;
-      if (t.state === "running") {
-        const list = samples.current.get(t.id) ?? [];
-        list.push({ t: now, b: t.transferred });
+      if (transfer.state === "running") {
+        const list = samples.current.get(transfer.id) ?? [];
+        list.push({ t: now, b: transfer.transferred });
         while (list.length > 2 && now - list[0].t > 4000) list.shift();
-        samples.current.set(t.id, list);
+        samples.current.set(transfer.id, list);
         const first = list[0];
         const dt = (now - first.t) / 1000;
-        if (dt >= 0.4) speed = Math.max(0, (t.transferred - first.b) / dt);
-      } else if (t.state !== "queued") {
-        samples.current.delete(t.id);
+        if (dt >= 0.4) speed = Math.max(0, (transfer.transferred - first.b) / dt);
+      } else if (transfer.state !== "queued") {
+        samples.current.delete(transfer.id);
       }
 
       setTransfers((prev) => {
-        const i = prev.findIndex((x) => x.id === t.id);
-        if (i < 0) return [...prev, { ...t, speed }];
+        const i = prev.findIndex((x) => x.id === transfer.id);
+        if (i < 0) return [...prev, { ...transfer, speed }];
         const next = [...prev];
-        next[i] = { ...t, speed: speed ?? (t.state === "running" ? prev[i].speed : null) };
+        next[i] = { ...transfer, speed: speed ?? (transfer.state === "running" ? prev[i].speed : null) };
         return next;
       });
-      if (!seen.current.has(t.id)) {
-        seen.current.add(t.id);
+      if (!seen.current.has(transfer.id)) {
+        seen.current.add(transfer.id);
         setTransfersOpen(true); // una transferencia nueva despliega la cola
       }
 
       // Una subida terminada en la carpeta que se está viendo: volver a listar.
-      if (t.direction === "upload" && t.state === "done") {
+      if (transfer.direction === "upload" && transfer.state === "done") {
         const current = viewRef.current;
-        if (current && (parentPath(t.remote_path) === current.path || t.remote_path === current.path)) {
+        if (current && (parentPath(transfer.remote_path) === current.path || transfer.remote_path === current.path)) {
           window.clearTimeout(refreshTimer.current);
           refreshTimer.current = window.setTimeout(refresh, 250);
         }
+      }
+      // Una descarga terminada: el panel local vuelve a listar si cayó en la carpeta que muestra.
+      if (transfer.direction === "download" && transfer.state === "done") {
+        localRef.current?.downloaded(transfer.local_path);
       }
     },
     [refresh],
@@ -408,29 +421,12 @@ export function SftpPane({
   const rows = useMemo(() => {
     const entries = view?.entries ?? [];
     const shown = showHidden ? entries : entries.filter((e) => !e.name.startsWith("."));
-    return [...shown].sort((a, b) => compare(a, b, sort));
+    return [...shown].sort((a, b) => compareEntries(a, b, sort));
   }, [view, showHidden, sort]);
-  const rowsRef = useRef(rows);
   rowsRef.current = rows;
   const hiddenCount = (view?.entries.length ?? 0) - rows.length;
 
   const selectedEntries = useMemo(() => rows.filter((e) => selected.has(e.path)), [rows, selected]);
-
-  const selectOnly = (path: string) => {
-    setSelected(new Set([path]));
-    setCursor(path);
-    anchorRef.current = path;
-  };
-
-  const selectRange = (to: string) => {
-    const list = rowsRef.current;
-    const a = list.findIndex((e) => e.path === (anchorRef.current ?? to));
-    const b = list.findIndex((e) => e.path === to);
-    if (b < 0) return;
-    const [lo, hi] = a < 0 ? [b, b] : a < b ? [a, b] : [b, a];
-    setSelected(new Set(list.slice(lo, hi + 1).map((e) => e.path)));
-    setCursor(to);
-  };
 
   // El cursor siempre a la vista.
   useEffect(() => {
@@ -472,7 +468,7 @@ export function SftpPane({
   const fail = (e: unknown) => setNotice(errorMessage(e));
 
   const navigate = (path: string) => {
-    if (!usable) return setNotice(NOT_CONNECTED);
+    if (!usable) return setNotice(notConnected());
     setPathDraft(null);
     void load(path);
     focusList();
@@ -487,6 +483,20 @@ export function SftpPane({
     sftp((id) => backend.sftpDownload(id, paths)).catch(fail);
   };
 
+  /** Sin selector: a una carpeta de este equipo (la del panel local, o una fila suya). */
+  const downloadTo = (paths: string[], dir: string | null) => {
+    if (paths.length === 0) return;
+    if (dir === null) return setNotice(t("sftp.noDownloadFolder"));
+    sftp((id) => backend.sftpDownloadTo(id, paths, dir)).catch(fail);
+  };
+
+  const toggleSplit = () => {
+    const next = !split;
+    setSplit(next);
+    localStorage.setItem(SPLIT_KEY, next ? "1" : "0");
+    if (!next) requestAnimationFrame(focusList);
+  };
+
   const pickUpload = (dir: string) => {
     sftp((id) => backend.sftpPickUpload(id, dir)).catch(fail);
   };
@@ -495,7 +505,7 @@ export function SftpPane({
     (paths: string[], dir: string | null) => {
       const target = dir ?? viewRef.current?.path;
       if (!target || viewRef.current?.error) {
-        setNotice("No hay una carpeta abierta a la que subir.");
+        setNotice(t("sftp.noUploadFolder"));
         return;
       }
       sftp((id) => backend.sftpUpload(id, paths, target)).catch((e) => setNotice(errorMessage(e)));
@@ -504,7 +514,7 @@ export function SftpPane({
   );
 
   const openEntry = async (entry: FileEntry) => {
-    if (!usable) return setNotice(NOT_CONNECTED);
+    if (!usable) return setNotice(notConnected());
     if (entry.kind === "dir") return navigate(entry.path);
     if (entry.kind === "symlink") {
       // Un enlace puede apuntar a una carpeta: se prueba a listarlo antes de tratarlo como archivo.
@@ -515,9 +525,7 @@ export function SftpPane({
         if (seq !== loadSeq.current) return;
         setLoading(false);
         setView({ path: listing.path, entries: listing.entries, error: null });
-        setSelected(new Set());
-        setCursor(null);
-        anchorRef.current = null;
+        selection.clear();
         return;
       } catch {
         setLoading(false);
@@ -528,7 +536,7 @@ export function SftpPane({
   };
 
   const copyPath = (path: string) => {
-    navigator.clipboard.writeText(path).catch(() => setNotice(`No se pudo copiar. La ruta es ${path}`));
+    navigator.clipboard.writeText(path).catch(() => setNotice(t("sftp.copyPathFailed", { path })));
   };
 
   const startRename = (entry: FileEntry) => {
@@ -600,8 +608,8 @@ export function SftpPane({
     if (errors.length > 0) {
       setNotice(
         errors.length === 1
-          ? `No se pudo eliminar ${errors[0]}`
-          : `No se pudieron eliminar ${errors.length} elementos. ${errors[0]}`,
+          ? t("sftp.deleteFailedOne", { detail: errors[0] })
+          : t("sftp.deleteFailedMany", { count: errors.length, detail: errors[0] }),
       );
     }
     refresh();
@@ -621,14 +629,44 @@ export function SftpPane({
   // ── Arrastrar desde Finder/Explorer ───────────────────
 
   useEffect(() => {
-    const element = rootRef.current;
+    // Con la vista dividida solo el lado del servidor recibe lo que llega de Finder/Explorer.
+    const element = split ? remoteRef.current : rootRef.current;
     if (!element || !visible || !usable) return;
     const unregister = registerDropTarget({ element, onHover: setDropHover, onDrop: upload });
     return () => {
       unregister();
       setDropHover(null);
     };
-  }, [visible, usable, upload]);
+  }, [visible, usable, upload, split]);
+
+  // ── Arrastrar entre los dos paneles (vista dividida) ──
+
+  const canWriteRef = useRef(false);
+  const localDirRef = useRef(localDir);
+  localDirRef.current = localDir;
+
+  /** Desde `onPointerDown` de una fila de cualquiera de los dos paneles. */
+  const beginDrag = (e: ReactPointerEvent, source: FileSide, entries: FileEntry[], onStart: () => void) => {
+    if (!split || entries.length === 0) return;
+    const paths = entries.map((x) => x.path);
+    const label = entries.length === 1 ? entries[0].name : t("sftp.items", { count: entries.length });
+    const kind = entries.length === 1 ? entries[0].kind : null;
+    startFileDrag(e, {
+      source,
+      root: () => splitRef.current,
+      canDrop: (target: FileDrop) =>
+        target.side === "remote" ? canWriteRef.current : localDirRef.current !== null,
+      onStart: () => {
+        setMenu(null);
+        onStart();
+      },
+      onChange: (position) => setDrag(position && { ...position, source, label, kind }),
+      onDrop: (target) => {
+        if (target.side === "remote") upload(paths, target.dir);
+        else downloadTo(paths, target.dir ?? localDirRef.current);
+      },
+    });
+  };
 
   /** Solo con el núcleo simulado: reproduce un arrastre sobre este panel. */
   const simulateDrop = () => {
@@ -656,15 +694,15 @@ export function SftpPane({
       ...(blocked
         ? []
         : ([
-            { label: "Nueva carpeta", icon: <IconFolderPlus />, onSelect: startMkdir },
-            { label: "Subir archivos…", icon: <IconUpload />, onSelect: () => pickUpload(view.path) },
+            { label: t("sftp.newFolder"), icon: <IconFolderPlus />, onSelect: startMkdir },
+            { label: t("sftp.uploadFiles"), icon: <IconUpload />, onSelect: () => pickUpload(view.path) },
           ] satisfies MenuItem[])),
-      { label: "Actualizar", icon: <IconRefresh />, onSelect: refresh },
-      { label: "Copiar ruta", icon: <IconCopy />, onSelect: () => copyPath(view.path) },
+      { label: t("sftp.refresh"), icon: <IconRefresh />, onSelect: refresh },
+      { label: t("sftp.copyPath"), icon: <IconCopy />, onSelect: () => copyPath(view.path) },
       ...(backend.isMock && !blocked
         ? ([
             { kind: "separator" },
-            { label: "Simular arrastre desde Finder (demo)", icon: <IconUpload />, onSelect: simulateDrop },
+            { label: t("sftp.simulateDrop"), icon: <IconUpload />, onSelect: simulateDrop },
           ] satisfies MenuItem[])
         : []),
     ];
@@ -676,38 +714,49 @@ export function SftpPane({
     const single: MenuItem[] = many
       ? []
       : entry.kind === "dir"
-        ? [{ label: "Abrir", icon: <IconFolder />, onSelect: () => void openEntry(entry) }]
+        ? [{ label: t("sftp.open"), icon: <IconFolder />, onSelect: () => void openEntry(entry) }]
         : [
             ...(entry.kind === "symlink"
-              ? ([{ label: "Abrir", icon: <IconLink />, onSelect: () => void openEntry(entry) }] satisfies MenuItem[])
+              ? ([{ label: t("sftp.open"), icon: <IconLink />, onSelect: () => void openEntry(entry) }] satisfies MenuItem[])
               : []),
-            { label: "Editar", icon: <IconFileText />, onSelect: () => setEditorPath(entry.path) },
+            { label: t("sftp.edit"), icon: <IconFileText />, onSelect: () => setEditorPath(entry.path) },
           ];
     return [
       ...single,
+      ...(split && localDir !== null
+        ? ([
+            {
+              label: many
+                ? t("sftp.downloadHereMany", { count: group.length, folder: localBaseName(localDir) })
+                : t("sftp.downloadHere", { folder: localBaseName(localDir) }),
+              icon: <IconArrowLeft />,
+              onSelect: () => downloadTo(paths, localDir),
+            },
+          ] satisfies MenuItem[])
+        : []),
       {
-        label: many ? `Descargar ${group.length} elementos` : "Descargar",
+        label: many ? t("sftp.downloadPickMany", { count: group.length }) : t("sftp.downloadPick"),
         icon: <IconDownload />,
         onSelect: () => download(paths),
       },
       ...(many
         ? []
-        : ([{ label: "Renombrar", icon: <IconEdit />, onSelect: () => startRename(entry) }] satisfies MenuItem[])),
+        : ([{ label: t("common.rename"), icon: <IconEdit />, onSelect: () => startRename(entry) }] satisfies MenuItem[])),
       {
-        label: many ? `Eliminar ${group.length} elementos…` : "Eliminar…",
+        label: many ? t("sftp.deleteMany", { count: group.length }) : t("common.deleteEllipsis"),
         icon: <IconTrash />,
         danger: true,
         onSelect: () => askDelete(group),
       },
       { kind: "separator" },
-      { label: "Nueva carpeta", icon: <IconFolderPlus />, onSelect: startMkdir },
+      { label: t("sftp.newFolder"), icon: <IconFolderPlus />, onSelect: startMkdir },
       {
-        label: "Subir archivos…",
+        label: t("sftp.uploadFiles"),
         icon: <IconUpload />,
         onSelect: () => view && pickUpload(view.path),
       },
       {
-        label: many ? "Copiar rutas" : "Copiar ruta",
+        label: many ? t("sftp.copyPaths") : t("sftp.copyPath"),
         icon: <IconCopy />,
         onSelect: () => copyPath(paths.join("\n")),
       },
@@ -731,53 +780,17 @@ export function SftpPane({
 
   // ── Ratón y teclado en la lista ───────────────────────
 
-  const onRowClick = (e: ReactMouseEvent, entry: FileEntry) => {
-    e.stopPropagation();
-    const toggle = isMac ? e.metaKey : e.ctrlKey;
-    if (e.shiftKey) selectRange(entry.path);
-    else if (toggle) {
-      setSelected((prev) => {
-        const next = new Set(prev);
-        if (next.has(entry.path)) next.delete(entry.path);
-        else next.add(entry.path);
-        return next;
-      });
-      setCursor(entry.path);
-      anchorRef.current = entry.path;
-    } else selectOnly(entry.path);
-  };
-
-  const moveCursor = (to: number, extend: boolean) => {
-    const list = rowsRef.current;
-    if (list.length === 0) return;
-    const entry = list[Math.max(0, Math.min(list.length - 1, to))];
-    if (extend) selectRange(entry.path);
-    else selectOnly(entry.path);
-  };
-
   const onListKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget || !usable) return;
-    const list = rows;
-    const mod = isMac ? e.metaKey : e.ctrlKey;
-    const index = cursor === null ? -1 : list.findIndex((x) => x.path === cursor);
-    const current = index >= 0 ? list[index] : null;
+    const current = cursor === null ? null : (rows.find((x) => x.path === cursor) ?? null);
     let handled = true;
 
-    if (e.key === "ArrowDown" && !mod && !e.altKey) moveCursor(index + 1, e.shiftKey);
-    else if (e.key === "ArrowUp" && !mod && !e.altKey) moveCursor(index < 0 ? list.length - 1 : index - 1, e.shiftKey);
-    else if (e.key === "Home") moveCursor(0, e.shiftKey);
-    else if (e.key === "End") moveCursor(list.length - 1, e.shiftKey);
-    else if (e.key === "PageDown") moveCursor(index + 12, e.shiftKey);
-    else if (e.key === "PageUp") moveCursor(Math.max(0, index - 12), e.shiftKey);
+    if (selection.onNavKey(e)) handled = true;
     else if (e.key === "Enter" && current) void openEntry(current);
     else if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) askDelete(selectedEntries);
     else if (e.key === "Backspace" && !e.ctrlKey && !e.altKey) goUp();
     else if (e.key === "F2" && current) startRename(current);
-    else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "a") {
-      setSelected(new Set(list.map((x) => x.path)));
-    } else if (e.key === "Escape" && selected.size > 0) {
-      setSelected(new Set());
-    } else handled = false;
+    else handled = false;
 
     if (handled) e.preventDefault();
   };
@@ -787,6 +800,16 @@ export function SftpPane({
   const segments = view ? pathSegments(view.path) : [];
   const dropDir = dropHover ? (dropHover.dir ?? view?.path ?? null) : null;
   const canWrite = usable && view !== null && !view.error;
+  canWriteRef.current = canWrite;
+  /** Fila o panel del servidor sobre el que se soltaría lo que se arrastra desde este equipo. */
+  const remoteDrop = drag?.target?.side === "remote" ? drag.target.dir : undefined;
+  const localDrop = drag?.target?.side === "local" ? drag.target.dir : undefined;
+  const dragFolder = !drag?.target
+    ? null
+    : drag.target.side === "remote"
+      ? baseName(drag.target.dir ?? view?.path ?? "/")
+      : localBaseName(drag.target.dir ?? localDir ?? "");
+  const downloadReady = usable && localDir !== null && selectedEntries.length > 0;
   const total = view?.entries.length ?? 0;
   const selectionSize = selectedEntries.reduce((sum, e) => sum + (e.kind === "dir" ? 0 : e.size), 0);
 
@@ -795,48 +818,100 @@ export function SftpPane({
       ref={rootRef}
       className={`terminal-pane sftp-pane${multi && focused ? " is-focused" : ""}${dropHover ? " is-drop" : ""}`}
       style={style}
-      aria-label={`Archivos de ${hostName}`}
+      aria-label={t("sftp.aria", { host: hostName })}
       data-drop-pane=""
       onMouseDownCapture={onFocus}
       onFocusCapture={onFocus}
     >
-      <header className="pane-head">
+      <header className="pane-head" {...paneHeadProps(onHeadPointerDown, onHeadMenu)}>
         <span className={`dot dot--${tabState}`} aria-hidden="true" />
-        <span className="pane-head__kind" title="Panel SFTP">
+        <span className="pane-head__kind" title={t("sftp.paneKind")}>
           <IconSftp size={14} />
         </span>
-        <span className="pane-head__title">{hostName}</span>
+        <span className="pane-head__title" title={t("dock.dragPane")}>
+          {hostName}
+        </span>
+        <button
+          className={`pane-head__toggle${split ? " is-on" : ""}`}
+          title={split ? t("sftp.split.hide") : t("sftp.split.show")}
+          aria-pressed={split}
+          onClick={toggleSplit}
+        >
+          <IconPanels size={14} />
+          <span>{t("sftp.split.toggle")}</span>
+        </button>
         <button
           className="icon-btn"
-          title={`Poner a la derecha, en pantalla dividida (${SHORTCUT_LABEL.splitRight})`}
-          aria-label={`Dividir a la derecha el panel de ${hostName}`}
+          title={t("split.right", { shortcut: SHORTCUT_LABEL.splitRight })}
+          aria-label={t("split.rightAria", { host: hostName })}
           onClick={() => onSplit("row")}
         >
           <IconSplitRight size={14} />
         </button>
         <button
           className="icon-btn"
-          title={`Poner abajo, en pantalla dividida (${SHORTCUT_LABEL.splitDown})`}
-          aria-label={`Dividir abajo el panel de ${hostName}`}
+          title={t("split.down", { shortcut: SHORTCUT_LABEL.splitDown })}
+          aria-label={t("split.downAria", { host: hostName })}
           onClick={() => onSplit("column")}
         >
           <IconSplitDown size={14} />
         </button>
         <button
           className="icon-btn"
-          title={`Cerrar pestaña (${SHORTCUT_LABEL.closeTab})`}
-          aria-label={`Cerrar la pestaña de ${hostName}`}
+          title={t("split.close", { shortcut: SHORTCUT_LABEL.close })}
+          aria-label={t("split.closeAria", { host: hostName })}
           onClick={onClose}
         >
           <IconClose size={12} />
         </button>
       </header>
 
+      <div ref={splitRef} className={`sftp-split${split ? " is-split" : ""}`}>
+      {split && (
+        <LocalPanel
+          ref={localRef}
+          showHidden={showHidden}
+          onToggleHidden={toggleHidden}
+          canUpload={canWrite}
+          uploadFolder={view && !view.error ? baseName(view.path) : null}
+          onUpload={(paths) => upload(paths, null)}
+          onDirChange={setLocalDir}
+          onDragStart={(e, entries, onStart) => beginDrag(e, "local", entries, onStart)}
+          dropDir={localDrop}
+          onNotice={setNotice}
+        />
+      )}
+      <div
+        ref={remoteRef}
+        className={`sftp-side sftp-side--remote${remoteDrop !== undefined ? " is-drop-zone" : ""}`}
+        data-file-zone="remote"
+      >
+      {split && (
+        <div className="sftp-side__head">
+          <button
+            className="btn btn--sm sftp-copy-btn"
+            disabled={!downloadReady}
+            title={
+              downloadReady && localDir !== null
+                ? t("sftp.split.downloadTitle", { folder: localBaseName(localDir) })
+                : t("sftp.split.downloadNone")
+            }
+            onClick={() => downloadTo(selectedEntries.map((x) => x.path), localDir)}
+          >
+            <span className="sftp-arrow" aria-hidden="true">
+              <IconArrowLeft size={14} />
+            </span>
+            {t("sftp.download")}
+          </button>
+          <span className="sftp-side__title">{t("common.server")}</span>
+          <IconSftp size={14} />
+        </div>
+      )}
       <div className="sftp-bar">
         <button
           className="icon-btn"
-          title="Subir un nivel (Retroceso)"
-          aria-label="Subir un nivel"
+          title={t("sftp.upTitle")}
+          aria-label={t("sftp.up")}
           disabled={!usable || !view || view.path === "/"}
           onClick={goUp}
         >
@@ -844,8 +919,8 @@ export function SftpPane({
         </button>
         <button
           className="icon-btn"
-          title="Carpeta inicial"
-          aria-label="Ir a la carpeta inicial"
+          title={t("sftp.home")}
+          aria-label={t("sftp.homeAria")}
           disabled={!usable || !home}
           onClick={() => home && navigate(home)}
         >
@@ -853,8 +928,8 @@ export function SftpPane({
         </button>
         <button
           className="icon-btn"
-          title="Actualizar"
-          aria-label="Actualizar el listado"
+          title={t("sftp.refresh")}
+          aria-label={t("sftp.refreshAria")}
           disabled={!usable || !view}
           onClick={refresh}
         >
@@ -865,7 +940,7 @@ export function SftpPane({
           <input
             className="sftp-path__input mono"
             value={pathDraft}
-            aria-label="Ruta de la carpeta"
+            aria-label={t("sftp.pathInput")}
             autoCapitalize="off"
             autoComplete="off"
             spellCheck={false}
@@ -887,7 +962,7 @@ export function SftpPane({
           />
         ) : (
           <div className="sftp-path" ref={crumbsRef}>
-            <nav className="sftp-path__crumbs" aria-label="Ruta">
+            <nav className="sftp-path__crumbs" aria-label={t("sftp.path")}>
               {segments.map((s, i) => (
                 <span key={s.path} className="sftp-path__segment">
                   {i > 1 && <span className="sftp-path__sep">/</span>}
@@ -905,8 +980,8 @@ export function SftpPane({
             </nav>
             <button
               className="sftp-path__edit"
-              title="Escribir una ruta"
-              aria-label="Escribir una ruta"
+              title={t("sftp.typePath")}
+              aria-label={t("sftp.typePath")}
               disabled={!usable || !view}
               onClick={() => view && setPathDraft(view.path)}
             />
@@ -915,8 +990,8 @@ export function SftpPane({
 
         <button
           className={`icon-btn${showHidden ? " is-on" : ""}`}
-          title={showHidden ? "Ocultar los archivos ocultos" : "Mostrar los archivos ocultos"}
-          aria-label="Mostrar archivos ocultos"
+          title={showHidden ? t("sftp.hideHidden") : t("sftp.showHidden")}
+          aria-label={t("sftp.showHiddenAria")}
           aria-pressed={showHidden}
           onClick={toggleHidden}
         >
@@ -924,8 +999,8 @@ export function SftpPane({
         </button>
         <button
           className="icon-btn"
-          title="Nueva carpeta"
-          aria-label="Nueva carpeta"
+          title={t("sftp.newFolder")}
+          aria-label={t("sftp.newFolder")}
           disabled={!canWrite}
           onClick={startMkdir}
         >
@@ -933,8 +1008,8 @@ export function SftpPane({
         </button>
         <button
           className="icon-btn"
-          title="Subir archivos…"
-          aria-label="Subir archivos"
+          title={t("sftp.uploadFiles")}
+          aria-label={t("sftp.uploadFilesAria")}
           disabled={!canWrite}
           onClick={() => view && pickUpload(view.path)}
         >
@@ -946,7 +1021,7 @@ export function SftpPane({
         {notice && (
           <div className="sftp-notice" role="alert">
             <span>{notice}</span>
-            <button className="icon-btn" aria-label="Cerrar aviso" onClick={() => setNotice(null)}>
+            <button className="icon-btn" aria-label={t("common.closeNotice")} onClick={() => setNotice(null)}>
               <IconClose size={12} />
             </button>
           </div>
@@ -957,13 +1032,11 @@ export function SftpPane({
           className={`sftp-list${usable ? "" : " is-stale"}`}
           tabIndex={0}
           role="group"
-          aria-label={view ? `Contenido de ${view.path}` : "Archivos"}
+          aria-label={view ? t("sftp.contentsOf", { path: view.path }) : t("sftp.files")}
           aria-busy={loading}
           onKeyDown={onListKeyDown}
           onClick={() => {
-            if (edit) return;
-            setSelected(new Set());
-            setCursor(null);
+            if (!edit) selection.clear();
           }}
           onContextMenu={openFolderMenu}
         >
@@ -981,7 +1054,7 @@ export function SftpPane({
                       >
                         <button
                           tabIndex={-1}
-                          title={`Ordenar por ${c.label.toLowerCase()}`}
+                          title={t(c.sortBy)}
                           onClick={(e) => {
                             e.stopPropagation();
                             setSort((prev) =>
@@ -990,7 +1063,7 @@ export function SftpPane({
                             focusList();
                           }}
                         >
-                          {c.label}
+                          {t(c.label)}
                           <span className="sftp-table__arrow" aria-hidden="true">
                             {active ? (sort.asc ? "▲" : "▼") : ""}
                           </span>
@@ -1009,8 +1082,8 @@ export function SftpPane({
                           <IconFolder />
                         </span>
                         <NameInput
-                          initial="carpeta nueva"
-                          label="Nombre de la carpeta nueva"
+                          initial={t("sftp.newFolderDefault")}
+                          label={t("sftp.newFolderName")}
                           onCommit={(name, blur) => void commitEdit(name, blur)}
                           onCancel={() => {
                             setEdit(null);
@@ -1033,14 +1106,21 @@ export function SftpPane({
                       key={entry.path}
                       data-index={i}
                       data-drop-dir={isDir ? entry.path : undefined}
+                      data-zone-dir={isDir ? entry.path : undefined}
                       className={
                         (isSelected ? "is-selected" : "") +
                         (cursor === entry.path ? " is-cursor" : "") +
-                        (dropHover?.dir === entry.path ? " is-drop-row" : "") +
+                        (dropHover?.dir === entry.path || remoteDrop === entry.path ? " is-drop-row" : "") +
                         (entry.name.startsWith(".") ? " is-dotfile" : "")
                       }
                       aria-selected={isSelected}
-                      onClick={(e) => onRowClick(e, entry)}
+                      onPointerDown={(e) => {
+                        if (!usable || renaming) return;
+                        beginDrag(e, "remote", isSelected ? selectedEntries : [entry], () => {
+                          if (!isSelected) selectOnly(entry.path);
+                        });
+                      }}
+                      onClick={(e) => selection.onRowClick(e, entry)}
                       onDoubleClick={() => void openEntry(entry)}
                       onContextMenu={(e) => openRowMenu(e, entry)}
                     >
@@ -1052,7 +1132,7 @@ export function SftpPane({
                           {renaming ? (
                             <NameInput
                               initial={entry.name}
-                              label={`Nuevo nombre de ${entry.name}`}
+                              label={t("sftp.newNameOf", { name: entry.name })}
                               onCommit={(name, blur) => void commitEdit(name, blur)}
                               onCancel={() => {
                                 setEdit(null);
@@ -1079,15 +1159,15 @@ export function SftpPane({
           {view && !view.error && rows.length === 0 && edit?.kind !== "mkdir" && !loading && (
             <div className="sftp-state">
               <IconFolder size={32} />
-              <strong>{total === 0 ? "La carpeta está vacía" : "Solo hay archivos ocultos"}</strong>
+              <strong>{total === 0 ? t("sftp.emptyFolder") : t("sftp.onlyHidden")}</strong>
               <span className="muted">
                 {total === 0
-                  ? "Arrastra archivos aquí desde tu equipo o usa «Subir archivos…»."
-                  : `${hiddenCount} ${hiddenCount === 1 ? "elemento oculto" : "elementos ocultos"}.`}
+                  ? t("sftp.emptyHint")
+                  : t("sftp.hiddenItems", { count: hiddenCount })}
               </span>
               {total > 0 && (
                 <button className="btn btn--sm" onClick={toggleHidden}>
-                  Mostrar los archivos ocultos
+                  {t("sftp.showHidden")}
                 </button>
               )}
             </div>
@@ -1096,11 +1176,11 @@ export function SftpPane({
           {view?.error && !loading && (
             <div className="sftp-state sftp-state--error" role="alert">
               <IconFolder size={32} />
-              <strong>No se pudo abrir la carpeta</strong>
+              <strong>{t("sftp.openFailed")}</strong>
               <span className="muted sftp-state__reason">{view.error}</span>
               <div className="sftp-state__actions">
                 <button className="btn btn--sm" disabled={!usable} onClick={refresh}>
-                  <IconRefresh /> Reintentar
+                  <IconRefresh /> {t("common.retry")}
                 </button>
                 {view.path !== "/" && (
                   <button
@@ -1108,12 +1188,12 @@ export function SftpPane({
                     disabled={!usable}
                     onClick={() => navigate(parentPath(view.path))}
                   >
-                    <IconUp /> Subir un nivel
+                    <IconUp /> {t("sftp.up")}
                   </button>
                 )}
                 {home && home !== view.path && (
                   <button className="btn btn--sm" disabled={!usable} onClick={() => navigate(home)}>
-                    <IconHome /> Carpeta inicial
+                    <IconHome /> {t("sftp.home")}
                   </button>
                 )}
               </div>
@@ -1123,24 +1203,28 @@ export function SftpPane({
           {!view && usable && (
             <div className="sftp-state" role="status">
               <span className="spinner" aria-hidden="true" />
-              <span className="muted">Leyendo la carpeta inicial…</span>
+              <span className="muted">{t("sftp.readingHome")}</span>
             </div>
           )}
         </div>
 
-        {loading && view && <div className="sftp-loading" role="status" aria-label="Cargando la carpeta" />}
+        {loading && view && <div className="sftp-loading" role="status" aria-label={t("sftp.loadingFolder")} />}
 
         {view && !view.error && (
           <footer className="sftp-status">
             <span>
               {selectedEntries.length > 0
-                ? `${selectedEntries.length} de ${rows.length} seleccionados${selectionSize > 0 ? ` · ${formatBytes(selectionSize)}` : ""}`
-                : `${rows.length} ${rows.length === 1 ? "elemento" : "elementos"}`}
+                ? selectionSize > 0
+                  ? t("sftp.selectedSize", {
+                      selected: selectedEntries.length,
+                      total: rows.length,
+                      size: formatBytes(selectionSize),
+                    })
+                  : t("sftp.selected", { selected: selectedEntries.length, total: rows.length })
+                : t("sftp.items", { count: rows.length })}
             </span>
             {hiddenCount > 0 && (
-              <span className="muted">
-                {hiddenCount} {hiddenCount === 1 ? "oculto" : "ocultos"}
-              </span>
+              <span className="muted">{t("sftp.hidden", { count: hiddenCount })}</span>
             )}
           </footer>
         )}
@@ -1149,7 +1233,7 @@ export function SftpPane({
           <div className="sftp-drop" aria-live="polite">
             <IconUpload size={18} />
             <span>
-              Suelta para subir a <strong>{dropDir === "/" ? "/" : baseName(dropDir)}</strong>
+              {tRich("sftp.dropTo", { folder: <strong>{dropDir === "/" ? "/" : baseName(dropDir)}</strong> })}
             </span>
           </div>
         )}
@@ -1174,23 +1258,28 @@ export function SftpPane({
             active={focused}
             tone="danger"
             icon={<IconTrash size={20} />}
-            title={deleting.length === 1 ? "Eliminar del servidor" : `Eliminar ${deleting.length} elementos`}
+            title={
+              deleting.length === 1
+                ? t("sftp.delete.titleOne")
+                : t("sftp.delete.titleMany", { count: deleting.length })
+            }
             width={440}
             onClose={() => !deleteBusy && setDeleting(null)}
             footer={
               <>
                 <button className="btn" disabled={deleteBusy} onClick={() => setDeleting(null)} data-autofocus>
-                  Cancelar
+                  {t("common.cancel")}
                 </button>
                 <button className="btn btn--danger" disabled={deleteBusy} onClick={() => void runDelete()}>
-                  {deleteBusy ? "Eliminando…" : "Eliminar"}
+                  {deleteBusy ? t("common.deleting") : t("common.delete")}
                 </button>
               </>
             }
           >
             <p className="modal__text">
-              Se eliminará de <span className="mono">{view?.path}</span> y no se puede deshacer.
-              {deleting.some((e) => e.kind === "dir") && " Las carpetas se borran con todo su contenido."}
+              {tRich(deleting.some((e) => e.kind === "dir") ? "sftp.delete.bodyDirs" : "sftp.delete.body", {
+                path: <span className="mono">{view?.path}</span>,
+              })}
             </p>
             <ul className="sftp-delete-list">
               {deleting.slice(0, 8).map((e) => (
@@ -1199,13 +1288,15 @@ export function SftpPane({
                     <EntryIcon entry={e} />
                   </span>
                   <span className="sftp-name__text">{e.name}</span>
-                  <span className="muted">{e.kind === "dir" ? "carpeta" : formatBytes(e.size)}</span>
+                  <span className="muted">{e.kind === "dir" ? t("sftp.delete.folder") : formatBytes(e.size)}</span>
                 </li>
               ))}
-              {deleting.length > 8 && <li className="muted">…y {deleting.length - 8} más</li>}
+              {deleting.length > 8 && <li className="muted">{t("sftp.delete.more", { count: deleting.length - 8 })}</li>}
             </ul>
           </Modal>
         )}
+      </div>
+      </div>
       </div>
 
       <TransferPanel
@@ -1228,11 +1319,24 @@ export function SftpPane({
 
       {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
 
+      {drag && (
+        <div
+          className={`drag-ghost${drag.target !== null ? " is-ok" : ""}`}
+          style={{ left: drag.x + 12, top: drag.y + 10 }}
+          aria-hidden="true"
+        >
+          {drag.kind === "dir" ? <IconFolder size={14} /> : <IconFileText size={14} />}
+          <span>
+            {dragFolder !== null ? t("sftp.drag.target", { what: drag.label, folder: dragFolder }) : drag.label}
+          </span>
+        </div>
+      )}
+
       {editorPath && (
         <Suspense
           fallback={
             <div className="modal-backdrop modal-backdrop--window" role="status">
-              <span className="spinner" aria-label="Cargando el editor" />
+              <span className="spinner" aria-label={t("sftp.loadingEditor")} />
             </div>
           }
         >

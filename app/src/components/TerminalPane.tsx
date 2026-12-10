@@ -1,18 +1,21 @@
-import { useCallback, useEffect, useRef, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { backend, base64ToBytes, type Id, type SessionEvent } from "../ipc";
-import { IconClose, IconSftp, IconSplitDown, IconSplitRight } from "../icons";
+import { copyText, readClipboardText } from "../clipboard";
+import { t } from "../i18n";
+import { IconClose, IconCopy, IconSftp, IconSplitDown, IconSplitRight } from "../icons";
 import type { SplitDir } from "../layout";
 import { fontStack, useSettings, type Settings } from "../settings";
-import { SHORTCUT_LABEL } from "../shortcuts";
+import { isMac, matchTerminalKey, SHORTCUT_LABEL } from "../shortcuts";
 import { registerPane, type PaneSnapshot } from "../tabTransfer";
 import { terminalTheme } from "../terminalThemes";
 import { useSession, type TabState } from "../useSession";
-import { ClosedBar, SessionOverlay } from "./SessionChrome";
+import { ContextMenu, type MenuState } from "./ContextMenu";
+import { ClosedBar, paneHeadProps, SessionOverlay } from "./SessionChrome";
 
 export type { TabState };
 
@@ -36,6 +39,10 @@ type Props = {
   /** Abre un panel SFTP del mismo host; recibe la etiqueta del endpoint en uso. */
   onOpenSftp: (endpointLabel: string | null) => void;
   onClose: () => void;
+  /** Puntero pulsado en la cabecera: el panel se puede arrastrar desde ella. */
+  onHeadPointerDown: (e: PointerEvent) => void;
+  /** Menú contextual de la cabecera (mover el panel). */
+  onHeadMenu: (e: MouseEvent) => void;
   onStateChange: (state: TabState) => void;
   /** La sesión llegó a `connected` (el llavero puede haber cambiado). */
   onConnected: () => void;
@@ -53,6 +60,9 @@ const terminalOptions = (s: Settings) => ({
 
 const ignore = () => {};
 
+/** Margen para que llegue el evento `paste` nativo antes de recurrir al portapapeles por API. */
+const NATIVE_PASTE_MS = 150;
+
 export function TerminalPane({
   paneId,
   adopt,
@@ -67,6 +77,8 @@ export function TerminalPane({
   onSplit,
   onOpenSftp,
   onClose,
+  onHeadPointerDown,
+  onHeadMenu,
   onStateChange,
   onConnected,
 }: Props) {
@@ -86,6 +98,40 @@ export function TerminalPane({
   hasFocusRef.current = hasFocus;
   const onConnectedRef = useRef(onConnected);
   onConnectedRef.current = onConnected;
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [clipboardError, setClipboardError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!clipboardError) return;
+    const timer = window.setTimeout(() => setClipboardError(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [clipboardError]);
+
+  /** Copia la selección del terminal. `clear`: la quita después (Ctrl+C en Windows/Linux). */
+  const copySelection = useCallback((clear = false) => {
+    const term = termRef.current;
+    const text = term?.getSelection() ?? "";
+    if (!term || !text) return;
+    void copyText(text).then((ok) => {
+      if (!ok) setClipboardError(t("terminal.copyFailed"));
+    });
+    if (clear) term.clearSelection();
+  }, []);
+
+  /** Pegado por API (menú contextual, o atajo sin pegado nativo). `term.paste` respeta el modo entre corchetes. */
+  const pasteFromClipboard = useCallback(async (quiet = false) => {
+    const text = await readClipboardText();
+    const term = termRef.current;
+    if (!term) return;
+    if (text === null) {
+      if (!quiet) {
+        setClipboardError(t("terminal.pasteFailed", { shortcut: SHORTCUT_LABEL.paste }));
+      }
+    } else if (text) {
+      term.paste(text);
+    }
+    term.focus();
+  }, []);
 
   const session = useSession({
     hostId,
@@ -127,6 +173,8 @@ export function TerminalPane({
       ...terminalOptions(settingsRef.current),
       lineHeight: 1.2,
       allowProposedApi: false,
+      // El clic derecho abre el menú de copiar/pegar: no debe cambiar la selección.
+      rightClickSelectsWord: false,
     });
     const fitAddon = new FitAddon();
     const serializeAddon = new SerializeAddon();
@@ -154,6 +202,44 @@ export function TerminalPane({
       fit();
     }
 
+    // Copiar, pegar e interrumpir (tabla completa en shortcuts.ts).
+    // Devolver false = xterm no procesa la tecla (no envía nada al shell).
+    let lastNativePaste = 0;
+    let pasteTimer: number | undefined;
+    const onNativePaste = () => {
+      lastNativePaste = performance.now();
+      window.clearTimeout(pasteTimer);
+    };
+    container.addEventListener("paste", onNativePaste, true);
+    term.attachCustomKeyEventHandler((e) => {
+      const action = matchTerminalKey(e, term.hasSelection());
+      if (!action) return true; // p. ej. Ctrl+C sin selección: xterm envía ^C
+      if (e.type !== "keydown") return false;
+      if (action === "paste") {
+        // Sin preventDefault: el webview pega en el campo oculto de xterm y este recibe
+        // el evento `paste`. Solo si ese evento no llega (un webview sin ese atajo, p. ej.
+        // Shift+Insert) se lee el portapapeles por API. En macOS ⌘V siempre es nativo.
+        if (!isMac && !e.repeat) {
+          const pressed = performance.now();
+          window.clearTimeout(pasteTimer);
+          pasteTimer = window.setTimeout(() => {
+            if (lastNativePaste < pressed) void pasteFromClipboard(true);
+          }, NATIVE_PASTE_MS);
+        }
+        return false;
+      }
+      e.preventDefault();
+      if (action === "copy") {
+        // ⌘C sin selección no hace nada (ni envía ^C: eso es Ctrl+C).
+        if (!e.repeat) copySelection(!isMac && !e.shiftKey && e.key !== "Insert");
+      } else if (action === "selectAll") {
+        term.selectAll();
+      } else {
+        term.clear();
+      }
+      return false;
+    });
+
     const dataSub = term.onData((data) => {
       sessionRef.current?.then((id) => backend.sessionWrite(id, data)).catch(ignore);
     });
@@ -177,6 +263,8 @@ export function TerminalPane({
       observer.disconnect();
       cancelAnimationFrame(fitFrame);
       window.clearTimeout(resizeTimer);
+      window.clearTimeout(pasteTimer);
+      container.removeEventListener("paste", onNativePaste, true);
       dataSub.dispose();
       resizeSub.dispose();
       term.dispose();
@@ -185,7 +273,7 @@ export function TerminalPane({
       serializeRef.current = null;
       restoringRef.current = false;
     };
-  }, [fit]);
+  }, [fit, copySelection, pasteFromClipboard]);
 
   // Para mover la pestaña a otra ventana: se suelta la sesión y se entrega la pantalla.
   const { detach } = session;
@@ -236,8 +324,59 @@ export function TerminalPane({
     return () => cancelAnimationFrame(frame);
   }, [hasFocus, promptOpen, closed]);
 
+  const openMenu = (e: MouseEvent) => {
+    const term = termRef.current;
+    if (!term) return;
+    // Con el ratón capturado por la aplicación remota (tmux, vim…) el clic derecho es suyo;
+    // con Mayús se abre el menú igualmente.
+    if (term.modes.mouseTrackingMode !== "none" && !e.shiftKey) {
+      e.preventDefault();
+      return;
+    }
+    e.preventDefault();
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        {
+          label: t("common.copy"),
+          icon: <IconCopy />,
+          hint: SHORTCUT_LABEL.copy,
+          disabled: !term.hasSelection(),
+          onSelect: () => {
+            copySelection();
+            term.focus();
+          },
+        },
+        {
+          label: t("terminal.paste"),
+          hint: SHORTCUT_LABEL.paste,
+          disabled: !connected,
+          onSelect: () => void pasteFromClipboard(),
+        },
+        { kind: "separator" },
+        {
+          label: t("terminal.selectAll"),
+          hint: SHORTCUT_LABEL.selectAll,
+          onSelect: () => {
+            term.selectAll();
+            term.focus();
+          },
+        },
+        {
+          label: t("terminal.clear"),
+          hint: SHORTCUT_LABEL.clear || undefined,
+          onSelect: () => {
+            term.clear();
+            term.focus();
+          },
+        },
+      ],
+    });
+  };
+
   const reconnect = () => {
-    termRef.current?.write("\r\n\x1b[2m── reconectando ──\x1b[0m\r\n");
+    termRef.current?.write(`\r\n\x1b[2m${t("terminal.reconnecting")}\x1b[0m\r\n`);
     session.reconnect();
   };
 
@@ -245,18 +384,20 @@ export function TerminalPane({
     <section
       className={`terminal-pane${multi && focused ? " is-focused" : ""}`}
       style={style}
-      aria-label={`Terminal de ${hostName}`}
+      aria-label={t("terminal.aria", { host: hostName })}
       onMouseDownCapture={onFocus}
       onFocusCapture={onFocus}
     >
-      <header className="pane-head">
+      <header className="pane-head" {...paneHeadProps(onHeadPointerDown, onHeadMenu)}>
         <span className={`dot dot--${tabState}`} aria-hidden="true" />
-        <span className="pane-head__title">{hostName}</span>
+        <span className="pane-head__title" title={t("dock.dragPane")}>
+          {hostName}
+        </span>
         {connected && (
           <button
             className="icon-btn"
-            title="Abrir SFTP de este host en un panel al lado"
-            aria-label={`Abrir SFTP de ${hostName}`}
+            title={t("terminal.openSftp")}
+            aria-label={t("terminal.openSftpAria", { host: hostName })}
             onClick={() => onOpenSftp(status?.label ?? null)}
           >
             <IconSftp size={14} />
@@ -264,24 +405,24 @@ export function TerminalPane({
         )}
         <button
           className="icon-btn"
-          title={`Poner a la derecha, en pantalla dividida (${SHORTCUT_LABEL.splitRight})`}
-          aria-label={`Dividir a la derecha el panel de ${hostName}`}
+          title={t("split.right", { shortcut: SHORTCUT_LABEL.splitRight })}
+          aria-label={t("split.rightAria", { host: hostName })}
           onClick={() => onSplit("row")}
         >
           <IconSplitRight size={14} />
         </button>
         <button
           className="icon-btn"
-          title={`Poner abajo, en pantalla dividida (${SHORTCUT_LABEL.splitDown})`}
-          aria-label={`Dividir abajo el panel de ${hostName}`}
+          title={t("split.down", { shortcut: SHORTCUT_LABEL.splitDown })}
+          aria-label={t("split.downAria", { host: hostName })}
           onClick={() => onSplit("column")}
         >
           <IconSplitDown size={14} />
         </button>
         <button
           className="icon-btn"
-          title={`Cerrar pestaña (${SHORTCUT_LABEL.closeTab})`}
-          aria-label={`Cerrar la pestaña de ${hostName}`}
+          title={t("split.close", { shortcut: SHORTCUT_LABEL.close })}
+          aria-label={t("split.closeAria", { host: hostName })}
           onClick={onClose}
         >
           <IconClose size={12} />
@@ -291,7 +432,12 @@ export function TerminalPane({
         className="terminal-pane__screen"
         style={{ background: terminalTheme(settings.terminalTheme).colors.background }}
       >
-        <div ref={containerRef} className="terminal-pane__xterm" />
+        <div ref={containerRef} className="terminal-pane__xterm" onContextMenu={openMenu} />
+        {clipboardError && (
+          <p className="terminal-pane__notice" role="alert">
+            {clipboardError}
+          </p>
+        )}
 
         <SessionOverlay
           hostName={hostName}
@@ -308,6 +454,20 @@ export function TerminalPane({
         />
       </div>
 
+      {menu && (
+        <ContextMenu
+          menu={menu}
+          onClose={() => {
+            setMenu(null);
+            // Escape o clic fuera: el teclado vuelve al terminal.
+            requestAnimationFrame(() => {
+              if (!document.activeElement || document.activeElement === document.body) {
+                termRef.current?.focus();
+              }
+            });
+          }}
+        />
+      )}
       {closed && <ClosedBar closed={closed} autoFocus={hasFocus} onReconnect={reconnect} />}
     </section>
   );
