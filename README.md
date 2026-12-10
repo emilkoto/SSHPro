@@ -10,7 +10,7 @@ Your hosts, your keys and your team, on your own server.
 
 [![Release](https://img.shields.io/github/v/release/emilkoto/SSHPro?color=4fd1a5)](https://github.com/emilkoto/SSHPro/releases/latest)
 [![CI](https://github.com/emilkoto/SSHPro/actions/workflows/ci.yml/badge.svg)](https://github.com/emilkoto/SSHPro/actions/workflows/ci.yml)
-![Platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows-333a47)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20(Apple%20Silicon)%20%C2%B7%20Windows-333a47)
 ![Built with](https://img.shields.io/badge/Tauri%202-Rust%20%C2%B7%20React%20%C2%B7%20Go-333a47)
 
 [**Download**](https://github.com/emilkoto/SSHPro/releases/latest) · [Deploy the server](server/README.md) · [How encryption works](docs/crypto.md)
@@ -54,7 +54,7 @@ Download the installer from the [latest release](https://github.com/emilkoto/SSH
 
 | System | File |
 |---|---|
-| macOS (Apple Silicon and Intel) | `SSHPro_x.y.z_universal.dmg` |
+| macOS (Apple Silicon) | `SSHPro_x.y.z_aarch64.dmg` |
 | Windows 10 and 11 (64-bit) | `SSHPro_x.y.z_x64-setup.exe` |
 
 The installers are **not signed**, so the system warns you the first time:
@@ -123,8 +123,8 @@ cd server && go test ./... && go run ./cmd/sshpro-server
 ```sh
 ./scripts/set-version.sh 1.0.0
 
-# macOS, universal
-cd app && npm run tauri build -- --target universal-apple-darwin --bundles app,dmg
+# macOS (Apple Silicon)
+cd app && npm run tauri build -- --target aarch64-apple-darwin --bundles app,dmg
 
 # Windows x64, from macOS
 ./scripts/build-windows.sh
