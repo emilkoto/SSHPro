@@ -1,4 +1,4 @@
-import { useMemo, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import type { AccountState, Category, Host, Id, SyncStatus, Team, Vault } from "../ipc";
 import {
   IconChevron,
@@ -12,6 +12,7 @@ import {
   IconPlus,
   IconSearch,
   IconSettings,
+  IconSidebar,
   IconTrash,
   IconUser,
 } from "../icons";
@@ -43,6 +44,8 @@ type Props = HostActions & {
   onDeleteCategory: (category: Category) => void;
   keyCount: number;
   onOpenKeys: () => void;
+  /** Ventana estrecha: queda una barra de iconos y el panel completo se abre por encima. */
+  compact: boolean;
 };
 
 const UNCATEGORIZED = "__sin_categoria__";
@@ -60,7 +63,51 @@ function matches(host: Host, q: string): boolean {
   return q.split(/\s+/).every((word) => hay.includes(word));
 }
 
-export function Sidebar(props: Props) {
+export function Sidebar(raw: Props) {
+  const { compact } = raw;
+  /** Solo en modo compacto: el panel completo está desplegado sobre el contenido. */
+  const [open, setOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const focusSearch = useRef(false);
+
+  useEffect(() => {
+    if (!compact) setOpen(false);
+  }, [compact]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (focusSearch.current) searchRef.current?.focus();
+    focusSearch.current = false;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  // Abrir una sesión desde el panel desplegado lo recoge: lo que importa pasa a ser la pestaña.
+  const props = useMemo<Props>(() => {
+    if (!compact) return raw;
+    const { onOpenHostInSplit } = raw;
+    return {
+      ...raw,
+      onOpenHost: (host, endpointId) => {
+        setOpen(false);
+        raw.onOpenHost(host, endpointId);
+      },
+      onOpenSftp: (host, endpointId) => {
+        setOpen(false);
+        raw.onOpenSftp(host, endpointId);
+      },
+      onOpenHostInSplit: onOpenHostInSplit
+        ? (host) => {
+            setOpen(false);
+            onOpenHostInSplit(host);
+          }
+        : undefined,
+    };
+  }, [raw, compact]);
+
   const { vault, team, readonly, account, sync } = props;
   const { onOpenHost, onNewHost, onNewCategory, onEditCategory, onDeleteCategory } = props;
   const [query, setQuery] = useState("");
@@ -232,8 +279,69 @@ export function Sidebar(props: Props) {
   const loose = hostsByCategory.get(UNCATEGORIZED) ?? [];
   const looseOpen = searching || !collapsed.has(UNCATEGORIZED);
 
+  const hidden = compact && !open;
+  const accountTitle = account?.email
+    ? `${account.email} · cuenta y sincronización`
+    : "Sin cuenta: todo se guarda en este equipo";
+
   return (
-    <aside className="sidebar">
+    <>
+      {compact && (
+        <div className="rail">
+          <button
+            className="icon-btn rail__btn"
+            title="Mostrar los hosts"
+            aria-label="Mostrar los hosts"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+          >
+            <IconSidebar />
+          </button>
+          <button
+            className="icon-btn rail__btn"
+            title="Buscar hosts"
+            aria-label="Buscar hosts"
+            onClick={() => {
+              focusSearch.current = true;
+              setOpen(true);
+            }}
+          >
+            <IconSearch />
+          </button>
+          <span className="rail__gap" />
+          <button
+            className="icon-btn rail__btn"
+            title="Claves SSH"
+            aria-label="Claves SSH"
+            onClick={props.onOpenKeys}
+          >
+            <IconKey />
+          </button>
+          {account?.signed_in && account.is_server_admin && (
+            <button
+              className="icon-btn rail__btn"
+              title="Administración"
+              aria-label="Administración"
+              onClick={props.onOpenAdmin}
+            >
+              <IconSettings />
+            </button>
+          )}
+          {account && sync && (
+            <button
+              className="icon-btn rail__btn rail__account"
+              title={sync.message ?? accountTitle}
+              aria-label={`Cuenta: ${account.email ?? "sin cuenta"}`}
+              onClick={props.onOpenAccount}
+            >
+              <IconUser />
+              <SyncIndicator status={sync} />
+            </button>
+          )}
+        </div>
+      )}
+      {compact && open && <div className="sidebar-backdrop" onMouseDown={() => setOpen(false)} />}
+    <aside className={`sidebar${compact ? " sidebar--overlay" : ""}`} hidden={hidden}>
       <div className="sidebar__top">
         {team && (
           <TeamSwitcher
@@ -250,6 +358,7 @@ export function Sidebar(props: Props) {
             type="search"
             placeholder="Buscar hosts…"
             aria-label="Buscar hosts"
+            ref={searchRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -327,12 +436,7 @@ export function Sidebar(props: Props) {
         <button
           className="sidebar__keys sidebar__account"
           onClick={props.onOpenAccount}
-          title={
-            sync.message ??
-            (account.email
-              ? `${account.email} · cuenta y sincronización`
-              : "Sin cuenta: todo se guarda en este equipo")
-          }
+          title={sync.message ?? accountTitle}
           aria-label={`Cuenta: ${account.email ?? "sin cuenta"}`}
         >
           <IconUser />
@@ -344,5 +448,6 @@ export function Sidebar(props: Props) {
 
       {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
     </aside>
+    </>
   );
 }

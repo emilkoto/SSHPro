@@ -1,7 +1,23 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Backend } from "./backend";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { SessionEvent, SyncStatus } from "./types";
+
+function sessionChannel(onEvent: (event: SessionEvent) => void): Channel<SessionEvent> {
+  const channel = new Channel<SessionEvent>();
+  channel.onmessage = onEvent;
+  return channel;
+}
+
+/** Solo dentro de Tauri; fuera, este módulo se importa pero no se usa. */
+function currentLabel(): string {
+  try {
+    return getCurrentWebviewWindow().label;
+  } catch {
+    return "main";
+  }
+}
 
 // Las claves de argumentos se envían exactamente como en docs/ipc.md (snake_case).
 export const tauriBackend: Backend = {
@@ -20,11 +36,8 @@ export const tauriBackend: Backend = {
   keyForgetPassphrase: (id) => invoke("key_forget_passphrase", { id }),
   keyDelete: (id) => invoke("key_delete", { id }),
 
-  sessionOpen: (request, onEvent) => {
-    const channel = new Channel<SessionEvent>();
-    channel.onmessage = onEvent;
-    return invoke("session_open", { request, on_event: channel });
-  },
+  sessionOpen: (request, onEvent) =>
+    invoke("session_open", { request, on_event: sessionChannel(onEvent) }),
   sessionWrite: (session_id, data) => invoke("session_write", { session_id, data }),
   sessionResize: (session_id, cols, rows) => invoke("session_resize", { session_id, cols, rows }),
   sessionClose: (session_id) => invoke("session_close", { session_id }),
@@ -32,6 +45,19 @@ export const tauriBackend: Backend = {
     invoke("session_answer_host_key", { session_id, accept }),
   sessionAnswerSecret: (session_id, secret, remember) =>
     invoke("session_answer_secret", { session_id, secret, remember }),
+
+  sessionDetach: (session_id) => invoke("session_detach", { session_id }),
+  sessionAttach: (session_id, onEvent) =>
+    invoke("session_attach", { session_id, on_event: sessionChannel(onEvent) }),
+
+  windowLabel: currentLabel(),
+  windowList: () => invoke("window_list"),
+  windowSetTitle: (title) => invoke("window_set_title", { title }),
+  windowOpen: (tab, at) => invoke("window_open", { tab, at }),
+  windowTakeTab: () => invoke("window_take_tab"),
+  windowSendTab: (label, tab) => invoke("window_send_tab", { label, tab }),
+  windowClose: () => invoke("window_close"),
+  tabDrag: (point, done) => invoke("tab_drag", { x: point.x, y: point.y, done }),
 
   sftpList: (session_id, path) => invoke("sftp_list", { session_id, path }),
   sftpMkdir: (session_id, path) => invoke("sftp_mkdir", { session_id, path }),
@@ -81,4 +107,8 @@ export const tauriBackend: Backend = {
 
   onSyncStatus: (cb) => listen<SyncStatus>("sync_status", (e) => cb(e.payload)),
   onVaultChanged: (cb) => listen("vault_changed", () => cb()),
+  // `listen` recibe también lo emitido a todas las ventanas; `tab_incoming` va dirigido a una.
+  onTabIncoming: (cb) =>
+    getCurrentWebviewWindow().listen<unknown>("tab_incoming", (e) => cb(e.payload)),
+  onTabDragTarget: (cb) => listen<string | null>("tab_drag_target", (e) => cb(e.payload)),
 };

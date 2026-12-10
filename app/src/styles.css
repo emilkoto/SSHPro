@@ -201,6 +201,11 @@ textarea {
   height: 100%;
 }
 
+/* Ventana estrecha: la barra lateral queda en una tira de iconos. */
+.app--compact {
+  grid-template-columns: 44px minmax(0, 1fr);
+}
+
 .splash {
   height: 100%;
   display: grid;
@@ -232,6 +237,58 @@ textarea {
   min-height: 0;
   background: var(--panel);
   border-right: 1px solid var(--border);
+}
+
+.sidebar--overlay {
+  position: fixed;
+  z-index: 31;
+  top: 0;
+  bottom: 0;
+  left: 44px;
+  width: min(272px, calc(100vw - 44px));
+  box-shadow: 12px 0 32px rgba(0, 0, 0, 0.45);
+}
+
+.sidebar-backdrop {
+  position: fixed;
+  z-index: 30;
+  inset: 0 0 0 44px;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-height: 0;
+  padding: 6px 0;
+  overflow: hidden;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+}
+
+.rail__btn {
+  width: 32px;
+  height: 32px;
+}
+
+.rail__gap {
+  flex: 1;
+}
+
+.rail__account {
+  position: relative;
+}
+
+.rail__account .sync {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+}
+
+.rail__account .sync__label {
+  display: none;
 }
 
 .sidebar__top {
@@ -526,6 +583,60 @@ textarea {
 
 .tab:hover {
   background: var(--raised);
+}
+
+/* Pestaña que se está arrastrando; `is-out`: fuera de la barra, camino de otra ventana. */
+.tab.is-dragging {
+  background: var(--raised);
+  color: var(--text);
+  cursor: grabbing;
+}
+
+.tab.is-dragging.is-out {
+  opacity: 0.4;
+}
+
+.tabbar.is-drop-target {
+  position: relative;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.tabbar__drop {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.tab-ghost {
+  position: fixed;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 320px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tab-ghost__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab-ghost__hint {
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .tab.is-active {

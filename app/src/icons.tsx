@@ -219,3 +219,15 @@ export const IconWrap = (p: P) => (
     <path d="M2.5 3.75h11M2.5 7.75h8.75a2.25 2.25 0 010 4.5H8.5M10 10.5l-1.75 1.75L10 14M2.5 11.75h3" />
   </Svg>
 );
+export const IconSidebar = (p: P) => (
+  <Svg {...p}>
+    <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="1.5" />
+    <path d="M6.25 2.75v10.5" />
+  </Svg>
+);
+export const IconWindow = (p: P) => (
+  <Svg {...p}>
+    <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="1.5" />
+    <path d="M2.25 5.75h11.5" />
+  </Svg>
+);

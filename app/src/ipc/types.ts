@@ -155,6 +155,8 @@ export type SessionEvent =
   | SecretPromptEvent
   | { type: "data"; data: string }
   | { type: "closed"; reason: string | null; exit_status: number | null }
+  // Último evento para una ventana que soltó la sesión (`session_detach`):
+  | { type: "detached" }
   // Solo en sesiones SFTP:
   | { type: "sftp_ready"; home: string }
   | { type: "transfer"; transfer: Transfer };
@@ -194,3 +196,10 @@ export type Transfer = {
 /** `path` es la ruta canónica; las carpetas van primero, por nombre. */
 export type SftpListing = { path: string; entries: FileEntry[] };
 export type SftpText = { content: string; size: number; modified: number | null };
+
+/** Una ventana de la app. `title` es el título nativo. */
+export type WindowInfo = { label: string; title: string; current: boolean };
+/** Punto de la pantalla en píxeles lógicos (`screenX`/`screenY` de un evento). */
+export type ScreenPoint = { x: number; y: number };
+/** Ventana bajo un punto; `strip`: el punto cae en su barra de título o de pestañas. */
+export type WindowHit = { label: string; current: boolean; strip: boolean };

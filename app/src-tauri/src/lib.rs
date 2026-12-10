@@ -3,6 +3,8 @@
 //! Keep this layer thin; the contract is `docs/ipc.md`. Commands must never
 //! return stored secrets to the webview.
 
+mod windows;
+
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -12,7 +14,7 @@ use sshpro_core::model::{
 };
 use sshpro_core::remote::Invite;
 use sshpro_core::secrets::{KeychainStore, Secret, SecretStore};
-use sshpro_core::session::{OpenRequest, SessionEvent, SessionManager};
+use sshpro_core::session::{OpenRequest, SessionManager};
 use sshpro_core::sftp::{Listing, TextFile};
 use sshpro_core::store::Store;
 use sshpro_core::sync::{SyncEngine, SyncEvent};
@@ -27,6 +29,9 @@ struct AppState {
     secrets: Arc<dyn SecretStore>,
     sessions: SessionManager,
     sync: Arc<SyncEngine>,
+    /// Sends each session's events to the window that shows it.
+    router: Arc<windows::Router>,
+    windows: windows::Windows,
 }
 
 /// Errors cross the IPC boundary as their user-facing message.
@@ -157,15 +162,17 @@ fn category_delete(state: State<'_, AppState>, id: Uuid) -> CommandResult<()> {
 // Async so that it runs on the tokio runtime, which the session task needs.
 #[tauri::command(rename_all = "snake_case")]
 async fn session_open(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     request: OpenRequest,
-    on_event: Channel<SessionEvent>,
+    on_event: Channel<windows::Wire>,
 ) -> CommandResult<Uuid> {
-    let emit = Arc::new(move |event: SessionEvent| {
-        // Fails only if the webview is gone, in which case nobody is listening.
-        let _ = on_event.send(event);
-    });
-    state.sessions.open(request, emit).map_err(message)
+    state
+        .router
+        .open(window.label(), on_event, |emit| {
+            state.sessions.open(request, emit)
+        })
+        .map_err(message)
 }
 
 // Deliberately not async: synchronous commands are handled in arrival order,
@@ -594,6 +601,8 @@ fn setup(app: &tauri::App) -> Result<(), CoreError> {
         store,
         secrets,
         sync,
+        router: Arc::default(),
+        windows: windows::Windows::default(),
     });
     Ok(())
 }
@@ -602,6 +611,7 @@ fn setup(app: &tauri::App) -> Result<(), CoreError> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .on_window_event(windows::on_window_event)
         .setup(|app| {
             if let Err(e) = setup(app) {
                 // Without the vault nothing works: say why instead of
@@ -633,6 +643,15 @@ pub fn run() {
             session_close,
             session_answer_host_key,
             session_answer_secret,
+            windows::session_detach,
+            windows::session_attach,
+            windows::window_list,
+            windows::window_set_title,
+            windows::window_open,
+            windows::window_take_tab,
+            windows::window_send_tab,
+            windows::window_close,
+            windows::tab_drag,
             sftp_list,
             sftp_mkdir,
             sftp_rename,

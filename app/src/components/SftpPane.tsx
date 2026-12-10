@@ -44,6 +44,7 @@ import {
   parentPath,
   pathSegments,
 } from "../sftpUtil";
+import { registerPane, type PaneSnapshot } from "../tabTransfer";
 import { useSession, type TabState } from "../useSession";
 import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu";
 import { Modal } from "./Modal";
@@ -53,6 +54,9 @@ import { TransferPanel, type TransferView } from "./TransferPanel";
 const FileEditor = lazy(() => import("./FileEditor"));
 
 type Props = {
+  paneId: string;
+  /** El panel viene de otra ventana: continúa su sesión en la carpeta en la que estaba. */
+  adopt?: PaneSnapshot;
   hostId: Id;
   endpointId: Id | null;
   hostName: string;
@@ -166,6 +170,8 @@ function NameInput({
 }
 
 export function SftpPane({
+  paneId,
+  adopt,
   hostId,
   endpointId,
   hostName,
@@ -184,9 +190,17 @@ export function SftpPane({
   const crumbsRef = useRef<HTMLDivElement>(null);
   const hasFocus = visible && focused;
 
-  const [ready, setReady] = useState(false);
-  const [home, setHome] = useState<string | null>(null);
-  const [view, setView] = useState<View | null>(null);
+  /** Solo cuenta la instantánea del montaje, y solo si trae sesión. */
+  const adoptRef = useRef(adopt?.session ? adopt : undefined);
+  const inherited = adoptRef.current?.sftp;
+  const [ready, setReady] = useState(
+    () => Boolean(inherited?.ready && adoptRef.current?.session?.sessionId),
+  );
+  const [home, setHome] = useState<string | null>(inherited?.home ?? null);
+  // La carpeta heredada se lista al engancharse (o al reconectar, si llegó cerrada).
+  const [view, setView] = useState<View | null>(() =>
+    inherited?.path ? { path: inherited.path, entries: [], error: null } : null,
+  );
   const [loading, setLoading] = useState(false);
   const [showHidden, setShowHidden] = useState(() => localStorage.getItem(HIDDEN_KEY) === "1");
   const [sort, setSort] = useState<Sort>({ key: "name", asc: true });
@@ -224,6 +238,7 @@ export function SftpPane({
     hostId,
     endpointId,
     kind: "sftp",
+    adopt: adoptRef.current?.session ?? undefined,
     onStateChange,
     onAttempt: () => setReady(false),
     onEvent: (ev: SessionEvent) => {
@@ -293,6 +308,33 @@ export function SftpPane({
     const current = viewRef.current;
     if (current) void load(current.path, !current.error);
   }, [load]);
+
+  // Sesión heredada ya lista: no habrá `sftp_ready`, así que se lista aquí. El temporizador
+  // va detrás del de `useSession`, que es el que engancha la sesión.
+  useEffect(() => {
+    const snapshot = adoptRef.current;
+    const path = snapshot?.sftp?.path ?? snapshot?.sftp?.home;
+    if (!snapshot?.session?.sessionId || !snapshot.sftp?.ready || !path) return;
+    const timer = window.setTimeout(() => void load(path), 0);
+    return () => window.clearTimeout(timer);
+  }, [load]);
+
+  // Para mover la pestaña a otra ventana.
+  const readyRef = useRef(ready);
+  readyRef.current = ready;
+  const { detach } = session;
+  useEffect(
+    () =>
+      registerPane(paneId, async () => ({
+        session: await detach(),
+        sftp: {
+          home: homeRef.current,
+          path: viewRef.current?.path ?? null,
+          ready: readyRef.current,
+        },
+      })),
+    [paneId, detach],
+  );
 
   // ── Transferencias ────────────────────────────────────
 

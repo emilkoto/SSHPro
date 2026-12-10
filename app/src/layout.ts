@@ -61,6 +61,17 @@ export function removeLeaf(node: LayoutNode, target: PaneId): LayoutNode | null 
   return a === node.a && b === node.b ? node : { ...node, a, b };
 }
 
+/** Copia del árbol con otros ids de panel y de división: para una pestaña que llega de otra ventana. */
+export function remapLayout(node: LayoutNode, panes: Map<PaneId, PaneId>): LayoutNode {
+  if (node.kind === "leaf") return leaf(panes.get(node.pane) ?? node.pane);
+  return {
+    ...node,
+    id: `s${++splitSeq}`,
+    a: remapLayout(node.a, panes),
+    b: remapLayout(node.b, panes),
+  };
+}
+
 export function setRatio(node: LayoutNode, splitId: string, ratio: number): LayoutNode {
   if (node.kind === "leaf") return node;
   if (node.id === splitId) return node.ratio === ratio ? node : { ...node, ratio };

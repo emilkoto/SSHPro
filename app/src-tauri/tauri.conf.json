@@ -15,9 +15,7 @@
         "label": "main",
         "title": "SSHPro",
         "width": 1280,
-        "height": 800,
-        "minWidth": 900,
-        "minHeight": 600
+        "height": 800
       }
     ],
     "security": {

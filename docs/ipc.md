@@ -126,6 +126,39 @@ Reglas:
 - `remember: true` guarda el secreto en el llavero del sistema: para el host, o para la clave si la autenticación es `key`.
 - `data` de `session_write` es el texto que entrega `onData` de xterm.js, tal cual.
 
+## Ventanas
+
+La app puede tener varias ventanas (la primera es `main`; las demás, `w1`, `w2`…), todas con la interfaz completa. Una pestaña pasa de una a otra **sin cerrar sus sesiones**: la sesión vive en el núcleo y solo cambia la ventana que recibe sus eventos.
+
+| Comando | Argumentos | Devuelve |
+|---|---|---|
+| `session_detach` | `{ session_id: Id }` | `boolean` — `false` si no hay tal sesión viva en una ventana |
+| `session_attach` | `{ session_id: Id, on_event: Channel<SessionEvent> }` | `void` — error si la sesión ya no existe o está en otra ventana |
+| `window_list` | — | `WindowInfo[]`, de delante hacia atrás |
+| `window_set_title` | `{ title: string }` | `void` |
+| `window_open` | `{ tab: unknown \| null; at: ScreenPoint \| null }` | `void` — abre otra ventana; con `tab`, la nueva la recoge con `window_take_tab` |
+| `window_take_tab` | — | `unknown \| null` — la pestaña con la que se abrió esta ventana, una sola vez |
+| `window_send_tab` | `{ label: string; tab: unknown }` | `void` — la ventana `label` la recibe por el evento `tab_incoming` |
+| `window_close` | — | `void` — cierra la ventana que llama |
+| `tab_drag` | `{ x: number; y: number; done: boolean }` | `WindowHit \| null` |
+
+```ts
+type WindowInfo = { label: string; title: string; current: boolean };
+type ScreenPoint = { x: number; y: number }; // píxeles lógicos de pantalla (screenX/screenY)
+type WindowHit = { label: string; current: boolean; strip: boolean }; // strip: sobre la barra de título o de pestañas
+
+// SessionEvent gana:
+//   | { type: "detached" }
+```
+
+Reglas:
+
+- Tras `session_detach` que devuelve `true`, el canal de la ventana recibe un último evento `detached`: todo lo anterior ya se entregó y lo posterior queda retenido (hasta 8 MiB de salida de terminal; pasado ese límite se descarta la más antigua) hasta `session_attach`, que lo entrega en orden antes de seguir.
+- Una sesión soltada que nadie toma en 30 s se cierra. Al cerrarse una ventana se cierran las sesiones que tenía.
+- Si la sesión termina mientras está soltada, quien haga `session_attach` recibe lo retenido y el `closed`.
+- El contenido de `tab` es cosa de la interfaz (distribución de paneles, ids de sesión, pantalla serializada de cada terminal): el núcleo solo lo transporta.
+- `tab_drag` sigue a una pestaña arrastrada fuera de su barra: devuelve la ventana que hay bajo el punto y emite a todas las ventanas el evento `tab_drag_target` (`string | null`: etiqueta de la ventana que la recibiría). Con `done: true` termina el arrastre (`tab_drag_target` vuelve a `null`).
+
 ## Cuenta, teams y sincronización
 
 La app funciona **sin cuenta** (modo local): todo se guarda en el team personal de este equipo. Al registrarse, ese team personal se sube tal cual. Al iniciar sesión en una cuenta existente, lo que hubiera en local se mueve al team personal de la cuenta.

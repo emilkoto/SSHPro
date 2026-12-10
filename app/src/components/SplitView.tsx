@@ -8,6 +8,7 @@ import {
   type PaneId,
   type SplitDir,
 } from "../layout";
+import type { PaneSnapshot } from "../tabTransfer";
 import { SftpPane } from "./SftpPane";
 import { TerminalPane, type TabState } from "./TerminalPane";
 
@@ -18,6 +19,8 @@ export type Pane = {
   endpointId: Id | null;
   title: string;
   state: TabState;
+  /** El panel llegó de otra ventana con esta instantánea. */
+  adopt?: PaneSnapshot;
 };
 
 type Props = {
@@ -72,6 +75,8 @@ export function SplitView({
         const r = rects.get(pane.id);
         if (!r) return null;
         const common = {
+          paneId: pane.id,
+          adopt: pane.adopt,
           hostId: pane.hostId,
           endpointId: pane.endpointId,
           hostName: pane.title,

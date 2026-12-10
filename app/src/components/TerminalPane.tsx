@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, type CSSProperties } from "react";
 import { FitAddon } from "@xterm/addon-fit";
+import { SerializeAddon } from "@xterm/addon-serialize";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
@@ -7,12 +8,16 @@ import { backend, base64ToBytes, type Id, type SessionEvent } from "../ipc";
 import { IconClose, IconSftp, IconSplitDown, IconSplitRight } from "../icons";
 import type { SplitDir } from "../layout";
 import { SHORTCUT_LABEL } from "../shortcuts";
+import { registerPane, type PaneSnapshot } from "../tabTransfer";
 import { useSession, type TabState } from "../useSession";
 import { ClosedBar, SessionOverlay } from "./SessionChrome";
 
 export type { TabState };
 
 type Props = {
+  paneId: string;
+  /** El panel viene de otra ventana: continúa su sesión y recupera su pantalla. */
+  adopt?: PaneSnapshot;
   hostId: Id;
   endpointId: Id | null;
   hostName: string;
@@ -61,6 +66,8 @@ const THEME = {
 const ignore = () => {};
 
 export function TerminalPane({
+  paneId,
+  adopt,
   hostId,
   endpointId,
   hostName,
@@ -78,6 +85,11 @@ export function TerminalPane({
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const serializeRef = useRef<SerializeAddon | null>(null);
+  /** Solo cuenta la instantánea del montaje. */
+  const adoptRef = useRef(adopt);
+  /** Se está volcando la pantalla heredada: no cambiar el tamaño hasta que termine. */
+  const restoringRef = useRef(false);
   const hasFocus = visible && focused;
   const hasFocusRef = useRef(hasFocus);
   hasFocusRef.current = hasFocus;
@@ -88,6 +100,7 @@ export function TerminalPane({
     hostId,
     endpointId,
     kind: "terminal",
+    adopt: adoptRef.current?.session ?? undefined,
     size: () => ({ cols: termRef.current?.cols ?? 80, rows: termRef.current?.rows ?? 24 }),
     onStateChange,
     onEvent: (ev: SessionEvent) => {
@@ -104,6 +117,7 @@ export function TerminalPane({
   const fit = useCallback(() => {
     const el = containerRef.current;
     if (!el || el.clientWidth === 0 || el.clientHeight === 0) return; // pestaña oculta
+    if (restoringRef.current) return;
     try {
       fitRef.current?.fit();
     } catch {
@@ -115,7 +129,10 @@ export function TerminalPane({
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+    // Una pantalla heredada se vuelca con el tamaño que tenía; después se ajusta al panel.
+    const inherited = adoptRef.current?.session ? adoptRef.current.terminal : undefined;
     const term = new Terminal({
+      ...(inherited ? { cols: inherited.cols, rows: inherited.rows } : null),
       cursorBlink: true,
       fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace',
       fontSize: 13,
@@ -125,7 +142,9 @@ export function TerminalPane({
       allowProposedApi: false,
     });
     const fitAddon = new FitAddon();
+    const serializeAddon = new SerializeAddon();
     term.loadAddon(fitAddon);
+    term.loadAddon(serializeAddon);
     term.open(container);
     try {
       const webgl = new WebglAddon();
@@ -136,7 +155,17 @@ export function TerminalPane({
     }
     termRef.current = term;
     fitRef.current = fitAddon;
-    fit();
+    serializeRef.current = serializeAddon;
+    if (inherited) {
+      restoringRef.current = true;
+      term.write(inherited.screen, () => {
+        if (termRef.current !== term) return;
+        restoringRef.current = false;
+        fit();
+      });
+    } else {
+      fit();
+    }
 
     const dataSub = term.onData((data) => {
       sessionRef.current?.then((id) => backend.sessionWrite(id, data)).catch(ignore);
@@ -166,8 +195,32 @@ export function TerminalPane({
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
+      serializeRef.current = null;
+      restoringRef.current = false;
     };
   }, [fit]);
+
+  // Para mover la pestaña a otra ventana: se suelta la sesión y se entrega la pantalla.
+  const { detach } = session;
+  useEffect(
+    () =>
+      registerPane(paneId, async () => {
+        const snapshot = await detach();
+        const term = termRef.current;
+        const serializer = serializeRef.current;
+        if (!snapshot || !term || !serializer) return { session: snapshot };
+        // Lo último que llegó puede estar aún en la cola de escritura de xterm.
+        await Promise.race([
+          new Promise<void>((resolve) => term.write("", resolve)),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 1000)),
+        ]);
+        return {
+          session: snapshot,
+          terminal: { cols: term.cols, rows: term.rows, screen: serializer.serialize() },
+        };
+      }),
+    [paneId, detach],
+  );
 
   // Al volver a mostrarse la pestaña: reajustar (estaba oculta).
   useEffect(() => {

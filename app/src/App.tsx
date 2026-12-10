@@ -7,14 +7,16 @@ import {
   type Category,
   type Host,
   type Id,
+  type ScreenPoint,
   type SessionKind,
   type SyncStatus,
   type Vault,
 } from "./ipc";
-import { IconClose, IconGrid, IconSftp } from "./icons";
+import { IconClose, IconWindow } from "./icons";
 import { AccountDialog } from "./components/AccountDialog";
 import { AdminDialog, type AdminTab } from "./components/AdminDialog";
 import { CategoryDialog } from "./components/CategoryDialog";
+import { ContextMenu, type MenuState } from "./components/ContextMenu";
 import { ForcePasswordDialog } from "./components/ForcePasswordDialog";
 import { HomeView } from "./components/HomeView";
 import { HostEditor } from "./components/HostEditor";
@@ -22,6 +24,7 @@ import { KeysDialog } from "./components/KeysDialog";
 import { ConfirmDialog } from "./components/Modal";
 import { Sidebar } from "./components/Sidebar";
 import { SplitView, type Pane } from "./components/SplitView";
+import { TabBar } from "./components/TabBar";
 import { TeamCreateDialog, TeamManageDialog } from "./components/TeamsDialog";
 import type { TabState } from "./components/TerminalPane";
 import {
@@ -29,6 +32,7 @@ import {
   leaf,
   leafIds,
   neighbor,
+  remapLayout,
   removeLeaf,
   setRatio,
   splitLeaf,
@@ -37,6 +41,7 @@ import {
   type SplitDir,
 } from "./layout";
 import { matchPaneCommand } from "./shortcuts";
+import { detachPane, isTabTransfer, type TabTransfer } from "./tabTransfer";
 
 type Tab = {
   key: string;
@@ -81,12 +86,31 @@ function teamSlice(vault: Vault, teamId: Id | null): Vault {
   };
 }
 
-const STATE_LABEL: Record<TabState, string> = {
-  connecting: "Conectando",
-  attention: "Esperando tu respuesta",
-  connected: "Conectado",
-  closed: "Desconectado",
-};
+/** Por debajo de este ancho de ventana la barra lateral se recoge en una tira de iconos. */
+const COMPACT_QUERY = "(max-width: 760px)";
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const onChange = () => setMatches(media.matches);
+    onChange();
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, [query]);
+  return matches;
+}
+
+const APP_TITLE = "SSHPro";
+const TITLE_SUFFIX = ` — ${APP_TITLE}`;
+/** Número de creación de una pestaña ("t12" → 12). */
+const tabSeq = (tab: Tab) => Number(tab.key.slice(1));
+
+/** Cómo nombrar otra ventana en un menú, a partir de su título. */
+const windowName = (title: string): string =>
+  title.endsWith(TITLE_SUFFIX)
+    ? `la ventana de «${title.slice(0, -TITLE_SUFFIX.length)}»`
+    : "la ventana sin sesiones";
 
 export function App() {
   const [vault, setVault] = useState<Vault | null>(null);
@@ -96,9 +120,15 @@ export function App() {
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [activeKey, setActiveKey] = useState<string | null>(null); // null = vista "Hosts"
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [tabMenu, setTabMenu] = useState<MenuState | null>(null);
+  /** Una pestaña arrastrada desde otra ventana está sobre la barra de esta. */
+  const [dropTarget, setDropTarget] = useState(false);
+  /** Pestañas que se están entregando a otra ventana. */
+  const moving = useRef(new Set<string>());
   const [account, setAccount] = useState<AccountState | null>(null);
   const [sync, setSync] = useState<SyncStatus | null>(null);
   const [teamId, setTeamId] = useState<Id | null>(() => localStorage.getItem(TEAM_KEY));
+  const compact = useMediaQuery(COMPACT_QUERY);
   const nextTab = useRef(1);
   const nextPane = useRef(1);
   const tabsRef = useRef(tabs);
@@ -158,6 +188,13 @@ export function App() {
       for (const s of subscriptions) s.then((unlisten) => unlisten(), () => {});
     };
   }, [reload]);
+
+  // Otra ventana puede haber cambiado la bóveda o la cuenta: al volver a esta, se ponen al día.
+  useEffect(() => {
+    const onFocus = () => void reloadSession();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [reloadSession]);
 
   useEffect(() => {
     if (!mustChangePassword) return;
@@ -230,6 +267,151 @@ export function App() {
     setActiveKey((cur) => (cur === key ? (next[i]?.key ?? next[i - 1]?.key ?? null) : cur));
   }, []);
 
+  const reorderTab = useCallback((key: string, index: number) => {
+    setTabs((prev) => {
+      const from = prev.findIndex((t) => t.key === key);
+      if (from < 0 || from === index) return prev;
+      const next = [...prev];
+      next.splice(index, 0, ...next.splice(from, 1));
+      return next;
+    });
+  }, []);
+
+  // ── Pestañas entre ventanas ───────────────────────────
+
+  /** Monta una pestaña que llega de otra ventana: sus sesiones siguen abiertas en el núcleo. */
+  const adoptTab = useCallback((value: unknown) => {
+    if (!isTabTransfer(value)) return;
+    // Los ids son de la ventana de origen: aquí pueden estar ya en uso.
+    const ids = new Map<PaneId, PaneId>();
+    const panes: Pane[] = value.panes.map((p) => {
+      const id = `p${nextPane.current++}`;
+      ids.set(p.id, id);
+      return {
+        id,
+        kind: p.kind,
+        hostId: p.hostId,
+        endpointId: p.endpointId,
+        title: p.title,
+        state: p.state,
+        adopt: p.snapshot,
+      };
+    });
+    const layout = remapLayout(value.layout, ids);
+    const leaves = leafIds(layout);
+    if (leaves.length !== panes.length || !panes.every((p) => leaves.includes(p.id))) return;
+    const key = `t${nextTab.current++}`;
+    const focused = ids.get(value.focused) ?? panes[0].id;
+    setTabs((prev) => [...prev, { key, layout, panes, focused }]);
+    setActiveKey(key);
+  }, []);
+
+  useEffect(() => {
+    // Una ventana abierta para recibir una pestaña la recoge al arrancar.
+    backend.windowTakeTab().then(adoptTab, () => {});
+    const subscriptions = [
+      backend.onTabIncoming(adoptTab),
+      backend.onTabDragTarget((label) => setDropTarget(label === backend.windowLabel)),
+    ];
+    return () => {
+      for (const s of subscriptions) s.then((unlisten) => unlisten(), () => {});
+    };
+  }, [adoptTab]);
+
+  /** Lleva la pestaña a otra ventana (`window`) o a una nueva (`at`: dónde se soltó, si se arrastró). */
+  const moveTab = useCallback(
+    async (key: string, to: { window: string } | { at: ScreenPoint | null }) => {
+      const tab = tabsRef.current.find((t) => t.key === key);
+      if (!tab || moving.current.has(key)) return;
+      moving.current.add(key);
+      try {
+        // Cada panel suelta su sesión (no la cierra) y entrega lo que hace falta para seguirla.
+        const snapshots = await Promise.all(tab.panes.map((p) => detachPane(p.id)));
+        const transfer: TabTransfer = {
+          kind: "sshpro.tab",
+          layout: tab.layout,
+          focused: tab.focused,
+          panes: tab.panes.map((p, i) => ({
+            id: p.id,
+            kind: p.kind,
+            hostId: p.hostId,
+            endpointId: p.endpointId,
+            title: p.title,
+            state: p.state,
+            snapshot: snapshots[i],
+          })),
+        };
+        try {
+          if ("window" in to) await backend.windowSendTab(to.window, transfer);
+          else await backend.windowOpen(transfer, to.at);
+        } catch (e) {
+          // No ha salido de aquí: se vuelve a montar con las mismas sesiones.
+          closeTab(key);
+          adoptTab(transfer);
+          setNotice(errorMessage(e));
+          return;
+        }
+        const last = tabsRef.current.every((t) => t.key === key);
+        closeTab(key);
+        // Una ventana secundaria que se queda sin pestañas ya no hace falta.
+        if (last && backend.windowLabel !== "main") void backend.windowClose().catch(() => {});
+      } finally {
+        moving.current.delete(key);
+      }
+    },
+    [adoptTab, closeTab],
+  );
+
+  /** Pestaña soltada fuera de su barra: sobre la barra de otra ventana se une a ella; si no, ventana nueva. */
+  const dropTabOutside = useCallback(
+    async (key: string, point: ScreenPoint) => {
+      const hit = await backend.tabDrag(point, true).catch(() => null);
+      await moveTab(key, hit && !hit.current && hit.strip ? { window: hit.label } : { at: point });
+    },
+    [moveTab],
+  );
+
+  const dragTabOutside = useCallback((point: ScreenPoint | null) => {
+    // Sin punto: la pestaña volvió a su barra. Ningún sitio de la pantalla queda señalado.
+    void backend.tabDrag(point ?? { x: 0, y: 0 }, point === null).catch(() => {});
+  }, []);
+
+  const openTabMenu = useCallback(
+    async (key: string, e: { preventDefault: () => void; clientX: number; clientY: number }) => {
+      e.preventDefault();
+      const { clientX: x, clientY: y } = e;
+      const windows = await backend.windowList().catch(() => []);
+      setTabMenu({
+        x,
+        y,
+        items: [
+          {
+            label: "Mover a una ventana nueva",
+            icon: <IconWindow />,
+            onSelect: () => void moveTab(key, { at: null }),
+          },
+          ...windows
+            .filter((w) => !w.current)
+            .map((w) => ({
+              label: `Mover a ${windowName(w.title)}`,
+              onSelect: () => void moveTab(key, { window: w.label }),
+            })),
+          { kind: "separator" },
+          { label: "Cerrar pestaña", icon: <IconClose />, onSelect: () => closeTab(key) },
+        ],
+      });
+    },
+    [moveTab, closeTab],
+  );
+
+  // El título de la ventana dice qué sesión tiene delante: así se distingue en los menús.
+  const titleTab = tabs.find((t) => t.key === activeKey) ?? tabs[0];
+  const titlePane = titleTab && tabPane(titleTab);
+  const windowTitle = titlePane ? `${titlePane.title}${TITLE_SUFFIX}` : APP_TITLE;
+  useEffect(() => {
+    void backend.windowSetTitle(windowTitle).catch(() => {});
+  }, [windowTitle]);
+
   /**
    * Divide `paneId` y pone al lado un panel nuevo: una copia del original (mismo host,
    * endpoint y tipo), un terminal de otro host, o lo que indique `change`.
@@ -255,7 +437,8 @@ export function App() {
               title: paneTitle(other, null),
               state: "connecting",
             }
-          : { ...source, ...change, id, state: "connecting" };
+          : // Copia del panel, pero con sesión propia: no hereda la que el original trajo de otra ventana.
+            { ...source, ...change, id, state: "connecting", adopt: undefined };
         return {
           ...tab,
           layout: splitLeaf(tab.layout, paneId, dir, id),
@@ -457,8 +640,9 @@ export function App() {
   const footer = info ? `SSHPro ${info.version} · núcleo ${info.core_version}` : "SSHPro";
 
   return (
-    <div className="app">
+    <div className={`app${compact ? " app--compact" : ""}`}>
       <Sidebar
+        compact={compact}
         vault={view}
         team={team}
         readonly={readonly}
@@ -482,63 +666,26 @@ export function App() {
       />
 
       <main className="main">
-        <div className="tabbar" role="tablist" aria-label="Sesiones">
-          <button
-            role="tab"
-            aria-selected={activeKey === null}
-            className={`tab tab--home${activeKey === null ? " is-active" : ""}`}
-            onClick={() => setActiveKey(null)}
-          >
-            <IconGrid /> Hosts
-          </button>
-          {tabs.map((tab) => {
-            const state = tabState(tab);
+        <TabBar
+          tabs={tabs.map((tab) => {
             const pane = tabPane(tab);
-            const title = pane?.title ?? "";
-            const sftp = pane?.kind === "sftp";
-            const count = tab.panes.length;
-            return (
-              <div
-                key={tab.key}
-                className={`tab${activeKey === tab.key ? " is-active" : ""}`}
-                onAuxClick={(e) => {
-                  if (e.button === 1) closeTab(tab.key);
-                }}
-              >
-                <button
-                  role="tab"
-                  aria-selected={activeKey === tab.key}
-                  className="tab__select"
-                  title={`${title}${sftp ? " (SFTP)" : ""} — ${STATE_LABEL[state]}${count > 1 ? ` · ${count} paneles` : ""}`}
-                  onClick={() => setActiveKey(tab.key)}
-                >
-                  <span className={`dot dot--${state}`} aria-hidden="true" />
-                  {sftp && (
-                    <span className="tab__kind">
-                      <IconSftp size={14} />
-                      <span className="sr-only">SFTP: </span>
-                    </span>
-                  )}
-                  <span className="tab__title">{title}</span>
-                  {count > 1 && (
-                    <span className="tab__count" aria-label={`${count} paneles`}>
-                      {count}
-                    </span>
-                  )}
-                  <span className="sr-only"> ({STATE_LABEL[state]})</span>
-                </button>
-                <button
-                  className="icon-btn tab__close"
-                  aria-label={`Cerrar ${title}`}
-                  title={count > 1 ? "Cerrar pestaña y sus paneles" : "Cerrar sesión"}
-                  onClick={() => closeTab(tab.key)}
-                >
-                  <IconClose size={12} />
-                </button>
-              </div>
-            );
+            return {
+              key: tab.key,
+              title: pane?.title ?? "",
+              state: tabState(tab),
+              sftp: pane?.kind === "sftp",
+              count: tab.panes.length,
+            };
           })}
-        </div>
+          activeKey={activeKey}
+          dropTarget={dropTarget}
+          onSelect={setActiveKey}
+          onClose={closeTab}
+          onReorder={reorderTab}
+          onDropOutside={(key, point) => void dropTabOutside(key, point)}
+          onDragOutside={dragTabOutside}
+          onMenu={(key, e) => void openTabMenu(key, e)}
+        />
 
         <div className="main__body">
           <HomeView
@@ -548,7 +695,10 @@ export function App() {
             {...hostActions}
             onNewHost={readonly ? undefined : newHost}
           />
-          {tabs.map((tab) => (
+          {/* En orden de creación, no el de la barra: reordenar pestañas no mueve los terminales en el DOM. */}
+          {[...tabs]
+            .sort((a, b) => tabSeq(a) - tabSeq(b))
+            .map((tab) => (
             <SplitView
               key={tab.key}
               layout={tab.layout}
@@ -676,6 +826,8 @@ export function App() {
           onCancel={() => setDialog(null)}
         />
       )}
+
+      {tabMenu && <ContextMenu menu={tabMenu} onClose={() => setTabMenu(null)} />}
 
       {notice && (
         <div className="toast" role="alert">

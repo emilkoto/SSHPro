@@ -11,6 +11,7 @@ import type {
   Member,
   RegisterResult,
   Role,
+  ScreenPoint,
   ServerInfo,
   SessionEvent,
   SessionRequest,
@@ -21,6 +22,8 @@ import type {
   Team,
   TeamGrant,
   Vault,
+  WindowHit,
+  WindowInfo,
 } from "./types";
 
 /** Deja de escuchar un evento global. */
@@ -53,6 +56,32 @@ export interface Backend {
   sessionClose(sessionId: Id): Promise<void>;
   sessionAnswerHostKey(sessionId: Id, accept: boolean): Promise<void>;
   sessionAnswerSecret(sessionId: Id, secret: string | null, remember: boolean): Promise<void>;
+  /**
+   * Suelta la sesión sin cerrarla: el último evento para esta ventana es `detached` y lo
+   * siguiente espera a quien haga `sessionAttach`. false si no hay tal sesión viva (no habrá `detached`).
+   */
+  sessionDetach(sessionId: Id): Promise<boolean>;
+  /** Continúa en esta ventana una sesión soltada; primero llega lo que quedó en espera. */
+  sessionAttach(sessionId: Id, onEvent: (event: SessionEvent) => void): Promise<void>;
+
+  // Ventanas: una pestaña puede pasar de una a otra con sus sesiones abiertas.
+  /** Etiqueta de esta ventana; la primera es "main". */
+  readonly windowLabel: string;
+  /** Todas las ventanas, de delante hacia atrás. */
+  windowList(): Promise<WindowInfo[]>;
+  windowSetTitle(title: string): Promise<void>;
+  /** Abre otra ventana; con `tab`, la ventana nueva la recoge con `windowTakeTab`. `at`: dónde se soltó. */
+  windowOpen(tab: unknown | null, at: ScreenPoint | null): Promise<void>;
+  /** La pestaña con la que se abrió esta ventana (una sola vez), o null. */
+  windowTakeTab(): Promise<unknown | null>;
+  /** Entrega una pestaña a otra ventana, que la recibe por `onTabIncoming`. */
+  windowSendTab(label: string, tab: unknown): Promise<void>;
+  windowClose(): Promise<void>;
+  /**
+   * Sigue a una pestaña arrastrada fuera de su barra: devuelve la ventana bajo el punto y
+   * avisa (`onTabDragTarget`) a la que la recibiría. `done` termina el arrastre.
+   */
+  tabDrag(point: ScreenPoint, done: boolean): Promise<WindowHit | null>;
 
   // SFTP: `sessionId` es el de una sesión abierta con `kind: "sftp"`, después de `sftp_ready`.
   sftpList(sessionId: Id, path: string): Promise<SftpListing>;
@@ -122,4 +151,8 @@ export interface Backend {
   onSyncStatus(cb: (status: SyncStatus) => void): Promise<Unlisten>;
   /** Evento global `vault_changed`: hay que volver a pedir `vaultGet`. */
   onVaultChanged(cb: () => void): Promise<Unlisten>;
+  /** Evento `tab_incoming`: otra ventana entrega una pestaña a esta. */
+  onTabIncoming(cb: (tab: unknown) => void): Promise<Unlisten>;
+  /** Evento global `tab_drag_target`: etiqueta de la ventana que recibiría la pestaña arrastrada, o null. */
+  onTabDragTarget(cb: (label: string | null) => void): Promise<Unlisten>;
 }

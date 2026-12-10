@@ -26,6 +26,10 @@ function toBase64(text: string): string {
 type Session = {
   id: Id;
   emit: (e: SessionEvent) => void;
+  /** Quien escucha ahora; null mientras la sesión está soltada (`sessionDetach`). */
+  sink: ((e: SessionEvent) => void) | null;
+  /** Eventos que esperan a `sessionAttach`. */
+  held: SessionEvent[];
   closed: boolean;
   hostKeyAnswer?: (accept: boolean) => void;
   secretAnswer?: (a: { secret: string | null; remember: boolean }) => void;
@@ -134,6 +138,14 @@ export function createMockBackend(): Backend {
   knownHosts.set("192.168.1.90:22", fakeFingerprint("clave-anterior"));
 
   const sessions = new Map<Id, Session>();
+  /** Sesiones soltadas, también las que terminaron mientras tanto. */
+  const detached = new Map<Id, Session>();
+  const tabListeners = new Set<(tab: unknown) => void>();
+  /** No hay más ventanas: la pestaña "movida" vuelve a esta, como si llegara de otra. */
+  const deliverTab = (tab: unknown) => {
+    const copy: unknown = JSON.parse(JSON.stringify(tab)); // viaja serializada, como en Tauri
+    window.setTimeout(() => tabListeners.forEach((cb) => cb(copy)), 300);
+  };
   const sim = createMockAccount({ teams, categories, hosts, keys });
 
   function validateHost(h: HostInput, teamId: Id) {
@@ -463,7 +475,9 @@ export function createMockBackend(): Backend {
     async sessionOpen(request, onEvent) {
       const s: Session = {
         id: uuid(),
-        emit: (e) => setTimeout(() => onEvent(e), 0),
+        emit: (e) => setTimeout(() => (s.sink ? s.sink(e) : s.held.push(e)), 0),
+        sink: onEvent,
+        held: [],
         closed: false,
         line: "",
         shell: false,
@@ -499,6 +513,44 @@ export function createMockBackend(): Backend {
     async sessionAnswerSecret(sessionId, secret, remember) {
       sessions.get(sessionId)?.secretAnswer?.({ secret, remember });
     },
+
+    async sessionDetach(sessionId) {
+      const s = sessions.get(sessionId);
+      const sink = s?.sink;
+      if (!s || !sink) return false;
+      s.sink = null;
+      detached.set(s.id, s);
+      setTimeout(() => sink({ type: "detached" }), 0);
+      return true;
+    },
+    async sessionAttach(sessionId, onEvent) {
+      const s = detached.get(sessionId);
+      if (!s) throw "La sesión terminó mientras se movía la pestaña.";
+      detached.delete(sessionId);
+      for (const e of s.held.splice(0)) setTimeout(() => onEvent(e), 0);
+      s.sink = onEvent;
+    },
+
+    windowLabel: "main",
+    windowList: async () => [{ label: "main", title: document.title, current: true }],
+    async windowSetTitle(title) {
+      document.title = title;
+    },
+    async windowOpen(tab) {
+      if (tab !== null) deliverTab(tab);
+    },
+    windowTakeTab: async () => null,
+    async windowSendTab(_label, tab) {
+      deliverTab(tab);
+    },
+    async windowClose() {},
+    tabDrag: async () => null,
+    async onTabIncoming(cb) {
+      const listener = (tab: unknown) => cb(tab); // propio de cada suscripción
+      tabListeners.add(listener);
+      return () => void tabListeners.delete(listener);
+    },
+    onTabDragTarget: async () => () => {},
 
     sftpList: async (sessionId, path) => sftp(sessionId).list(path),
     sftpMkdir: async (sessionId, path) => sftp(sessionId).mkdir(path),
