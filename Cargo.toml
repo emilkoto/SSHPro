@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crypto", "core", "app/src-tauri"]
+members = ["crypto", "core", "app/src-tauri", "app/src-tauri/plugins/android"]
 
 [workspace.package]
 version = "1.0.1"

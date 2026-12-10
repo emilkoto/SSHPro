@@ -12,6 +12,8 @@ import { t } from "../i18n";
 import { FONT_SIZE, fontStack, updateSettings, useSettings, type Settings } from "../settings";
 import { terminalTheme } from "../terminalThemes";
 import { useSession, type TabState } from "../useSession";
+import { isAndroid } from "../platform";
+import { attachAndroidInput } from "./androidInput";
 import { KeyBar, type BarMods, type ModState } from "./KeyBar";
 import { ctrlChar, specialSequence, textWithMods, type SpecialKey } from "./keys";
 
@@ -105,6 +107,9 @@ export function MobileTerminal({ hostId, endpointId, hostName, visible, onStateC
   });
   const { sessionRef, status, closed, hostKey, secret, connected } = session;
 
+  /** Android: cierra la palabra que el teclado tenga a medias. */
+  const resetInputRef = useRef<(() => void) | null>(null);
+
   const send = useCallback(
     (data: string) => {
       sessionRef.current?.then((id) => backend.sessionWrite(id, data)).catch(ignore);
@@ -169,6 +174,8 @@ export function MobileTerminal({ hostId, endpointId, hostName, visible, onStateC
     termRef.current = term;
     fitRef.current = fitAddon;
     fit();
+    const androidInput = isAndroid ? attachAndroidInput(term) : null;
+    resetInputRef.current = androidInput?.reset ?? null;
 
     const dataSub = term.onData((data) => {
       const { ctrl, alt } = modsRef.current;
@@ -182,6 +189,8 @@ export function MobileTerminal({ hostId, endpointId, hostName, visible, onStateC
         return;
       }
       send(textWithMods(data, takeMods()));
+      // Ctrl+C no es una letra más de la palabra que el teclado llevaba a medias.
+      window.setTimeout(() => resetInputRef.current?.(), 0);
     });
 
     let resizeTimer: number | undefined;
@@ -207,6 +216,8 @@ export function MobileTerminal({ hostId, endpointId, hostName, visible, onStateC
       observer.disconnect();
       cancelAnimationFrame(fitFrame);
       window.clearTimeout(resizeTimer);
+      androidInput?.detach();
+      resetInputRef.current = null;
       dataSub.dispose();
       resizeSub.dispose();
       term.dispose();
@@ -345,6 +356,7 @@ export function MobileTerminal({ hostId, endpointId, hostName, visible, onStateC
 
   const onSpecial = (key: SpecialKey) => {
     const term = termRef.current;
+    resetInputRef.current?.();
     send(specialSequence(key, takeMods(), term?.modes.applicationCursorKeysMode ?? false));
     term?.scrollToBottom();
   };
@@ -355,6 +367,7 @@ export function MobileTerminal({ hostId, endpointId, hostName, visible, onStateC
   };
 
   const onCtrl = (letter: string) => {
+    resetInputRef.current?.();
     send(ctrlChar(letter));
     termRef.current?.scrollToBottom();
   };

@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   backend,
+  insideTauri,
   errorMessage,
   type AccountState,
   type AppInfo,
@@ -43,6 +44,8 @@ import type { TabState } from "../useSession";
 import { lockAvailable, unlock } from "./lock";
 import { GeneralSettings, TerminalSettings } from "./MobileSettings";
 import { MobileTerminal } from "./MobileTerminal";
+import { isAndroid } from "../platform";
+import { useBackButton } from "./useBackButton";
 import "./mobile.css";
 
 type Session = { id: string; hostId: Id; endpointId: Id | null; title: string; state: TabState };
@@ -332,6 +335,26 @@ export function MobileApp() {
       setNotice(errorMessage(e));
     }
   };
+
+  // Los hooks, antes del primer `return`.
+  // Android solo mantiene vivas las sesiones en segundo plano mientras un servicio
+  // muestre su notificación; el resto de sistemas no hace nada con este aviso.
+  const connected = sessions.filter((s) => s.state === "connected" || s.state === "attention").length;
+  useEffect(() => {
+    const text = connected ? t("mobile.sessionsNotice", { count: connected }) : "";
+    backend.mobileSessions(connected, "SSHPro", text).catch(() => {});
+  }, [connected]);
+
+  // «Atrás» de Android: deshace lo último abierto, de fuera hacia dentro; sin nada
+  // que deshacer, la app pasa a segundo plano en vez de cerrarse con sus sesiones.
+  useBackButton(isAndroid && insideTauri, () => {
+    if (locked) void backend.mobileBackground();
+    else if (sheet) setSheet(null);
+    else if (dialog) setDialog(null);
+    else if (settingsPage) setSettingsPage(settingsPage === "menu" ? null : "menu");
+    else if (active) setActive(null);
+    else void backend.mobileBackground();
+  });
 
   if (!vault || !view) {
     return (

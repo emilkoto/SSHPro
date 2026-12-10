@@ -16,7 +16,6 @@ base64 = "0.23.1"
 # falls back to an in-memory mock.
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native"] }
 rand = "0.10.4"
-reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "json"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 # `ring` instead of the default aws-lc-rs backend: no cmake/NASM needed,
 # which keeps Windows and mobile builds simple.
@@ -29,6 +28,18 @@ thiserror = "2.0.21"
 tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util", "fs"] }
 uuid = { version = "1.20.0", features = ["v7", "serde"] }
 zeroize = "1.9.2"
+
+# The system's TLS everywhere it exists, so the backend's certificate is
+# checked against the system's trust store.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "json"] }
+
+# Android has no system TLS library for native code: rustls (on `ring`, like
+# russh) with Mozilla's root certificates. See `remote::Client::new`.
+[target.'cfg(target_os = "android")'.dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
 
 [dev-dependencies]
 tempfile = "3"

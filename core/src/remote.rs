@@ -232,13 +232,36 @@ pub fn normalize_server(url: &str) -> Result<String> {
     Ok(trimmed.to_string())
 }
 
+/// TLS for Android: Mozilla's roots, since native code cannot use the system's
+/// verifier there without a Java helper. A backend behind a private CA is
+/// therefore not trusted on Android.
+#[cfg(target_os = "android")]
+fn android_tls() -> Result<rustls::ClientConfig> {
+    let roots = rustls::RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    // `ring` is marked deprecated only for lacking post-quantum key exchange.
+    // It is what the SSH side already uses and it cross-compiles to Android
+    // without a C toolchain of its own, which the alternative (aws-lc) needs.
+    #[allow(deprecated)]
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    Ok(rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| CoreError::Network(e.to_string()))?
+        .with_root_certificates(roots)
+        .with_no_client_auth())
+}
+
 pub struct Client {
     http: reqwest::Client,
 }
 
 impl Client {
     pub fn new() -> Result<Self> {
-        let http = reqwest::Client::builder()
+        let builder = reqwest::Client::builder();
+        #[cfg(target_os = "android")]
+        let builder = builder.use_preconfigured_tls(android_tls()?);
+        let http = builder
             .user_agent(concat!("SSHPro/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(60))

@@ -22,6 +22,7 @@ export const mobile = {
   // Terminal
   "mobile.pasteFailed": "No se pudo leer el portapapeles.",
   "mobile.copied": "Copiado.",
+  "mobile.sessionsNotice": { one: "{count} sesión SSH conectada", other: "{count} sesiones SSH conectadas" },
   "mobile.selectText": "Seleccionar texto",
   "mobile.copyAll": "Copiar todo",
 

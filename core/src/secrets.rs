@@ -25,7 +25,8 @@ pub enum Secret {
 }
 
 impl Secret {
-    fn account(self) -> String {
+    /// Name the secret is stored under.
+    pub fn account(self) -> String {
         match self {
             Secret::Host(id) => format!("host:{id}"),
             Secret::KeyPassphrase(id) => format!("key:{id}:passphrase"),
@@ -41,7 +42,8 @@ pub trait SecretStore: Send + Sync {
     fn delete(&self, secret: Secret) -> Result<()>;
 }
 
-/// macOS Keychain / Windows Credential Manager.
+/// macOS and iOS Keychain / Windows Credential Manager. Android has none: the
+/// app supplies its own store there.
 #[derive(Default)]
 pub struct KeychainStore;
 

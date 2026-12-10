@@ -125,6 +125,13 @@ export interface Backend {
   /** La interfaz ya ha pintado: la ventana, creada oculta para no enseñar un fogonazo blanco, se muestra. */
   windowReady(): Promise<void>;
   /**
+   * Cuántas sesiones hay conectadas, para el sistema que necesita saberlo: Android
+   * mantiene la app viva en segundo plano mientras muestre esa notificación.
+   */
+  mobileSessions(count: number, title: string, text: string): Promise<void>;
+  /** Android: manda la app a segundo plano, como el botón de inicio. */
+  mobileBackground(): Promise<void>;
+  /**
    * Sigue a una pestaña arrastrada fuera de su barra: devuelve la ventana bajo el punto y
    * avisa (`onTabDragTarget`) a la que la recibiría. `done` termina el arrastre.
    */

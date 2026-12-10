@@ -3,6 +3,8 @@
 //! Keep this layer thin; the contract is `docs/ipc.md`. Commands must never
 //! return stored secrets to the webview.
 
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(target_os = "ios")]
 mod ios;
 mod windows;
@@ -18,7 +20,9 @@ use sshpro_core::model::{
     SshKey, SyncStatus, Team, TeamGrant, Vault,
 };
 use sshpro_core::remote::Invite;
-use sshpro_core::secrets::{KeychainStore, Secret, SecretStore};
+#[cfg(not(target_os = "android"))]
+use sshpro_core::secrets::KeychainStore;
+use sshpro_core::secrets::{Secret, SecretStore};
 use sshpro_core::session::{OpenRequest, SessionEvent, SessionManager, Stage};
 use sshpro_core::sftp::{Listing, TextFile};
 use sshpro_core::store::Store;
@@ -62,6 +66,26 @@ fn app_info() -> AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         core_version: sshpro_core::VERSION,
     }
+}
+
+/// How many sessions are connected, for the systems that must be told to
+/// keep the app alive in the background (Android's foreground service).
+#[tauri::command(rename_all = "snake_case")]
+fn mobile_sessions(app: AppHandle, count: u32, title: String, text: String) {
+    #[cfg(target_os = "android")]
+    android::set_sessions(&app, count, &title, &text);
+    #[cfg(not(target_os = "android"))]
+    let _ = (app, count, title, text);
+}
+
+/// Android's back button with nothing left to go back to: the app steps aside
+/// instead of closing, so its sessions stay connected.
+#[tauri::command(rename_all = "snake_case")]
+fn mobile_background(app: AppHandle) {
+    #[cfg(target_os = "android")]
+    android::move_to_back(&app);
+    #[cfg(not(target_os = "android"))]
+    let _ = app;
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1061,7 +1085,10 @@ fn setup(app: &tauri::App) -> Result<(), CoreError> {
         .path()
         .app_data_dir()
         .map_err(|e| CoreError::Storage(e.to_string()))?;
+    #[cfg(not(target_os = "android"))]
     let secrets: Arc<dyn SecretStore> = Arc::new(KeychainStore);
+    #[cfg(target_os = "android")]
+    let secrets: Arc<dyn SecretStore> = Arc::new(android::KeystoreStore::new(app.handle()));
     let store = Arc::new(Store::open(&data_dir, secrets.clone())?);
     let sync = SyncEngine::new(store.clone(), secrets.clone(), device_name())?;
 
@@ -1182,6 +1209,8 @@ pub fn run() {
     // The phone app can lock itself behind Face ID or a fingerprint.
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_biometric::init());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_sshpro_android::init());
     builder
         .plugin(tauri_plugin_dialog::init())
         .on_window_event(windows::on_window_event)
@@ -1220,6 +1249,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            mobile_sessions,
+            mobile_background,
             vault_get,
             host_save,
             host_delete,

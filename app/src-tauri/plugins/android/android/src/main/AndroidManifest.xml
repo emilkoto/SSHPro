@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Servers on the LAN or behind a VPN: from Android 16 on, private
+       addresses are closed to apps that do not hold this. -->
+  <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+
+  <!-- The notification that keeps connected sessions alive. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+  <!-- No backups or device transfers: the vault and the encrypted secrets only
+       open with a Keystore key that never leaves this device, so a restored
+       copy would be a vault nobody can open. Syncing is what moves the data. -->
+  <application
+    android:allowBackup="false"
+    android:fullBackupContent="false"
+    android:dataExtractionRules="@xml/sshpro_data_extraction_rules">
+    <service
+      android:name=".SessionService"
+      android:exported="false"
+      android:foregroundServiceType="specialUse">
+      <property
+        android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+        android:value="Keeps the user's interactive SSH terminal sessions connected while the app is in the background" />
+    </service>
+  </application>
+</manifest>

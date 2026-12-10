@@ -901,6 +901,8 @@ export function createMockBackend(): Backend {
     },
     async windowClose() {},
     async windowReady() {},
+    async mobileSessions() {},
+    async mobileBackground() {},
     tabDrag: async () => null,
     async onTabIncoming(cb) {
       const listener = (tab: unknown) => cb(tab); // propio de cada suscripción

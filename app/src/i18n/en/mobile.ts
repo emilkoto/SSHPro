@@ -22,6 +22,7 @@ export const mobile: Translation<typeof es> = {
   // Terminal
   "mobile.pasteFailed": "Could not read the clipboard.",
   "mobile.copied": "Copied.",
+  "mobile.sessionsNotice": { one: "{count} SSH session connected", other: "{count} SSH sessions connected" },
   "mobile.selectText": "Select text",
   "mobile.copyAll": "Copy all",
 
