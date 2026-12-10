@@ -153,6 +153,8 @@ export interface Backend {
   onVaultChanged(cb: () => void): Promise<Unlisten>;
   /** Evento `tab_incoming`: otra ventana entrega una pestaña a esta. */
   onTabIncoming(cb: (tab: unknown) => void): Promise<Unlisten>;
+  /** Evento `menu_command`: se eligió en el menú nativo (o con su atajo) "new_tab", "new_window" o "close_tab". */
+  onMenuCommand(cb: (id: string) => void): Promise<Unlisten>;
   /** Evento global `tab_drag_target`: etiqueta de la ventana que recibiría la pestaña arrastrada, o null. */
   onTabDragTarget(cb: (label: string | null) => void): Promise<Unlisten>;
 }

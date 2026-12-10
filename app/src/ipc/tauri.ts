@@ -110,5 +110,7 @@ export const tauriBackend: Backend = {
   // `listen` recibe también lo emitido a todas las ventanas; `tab_incoming` va dirigido a una.
   onTabIncoming: (cb) =>
     getCurrentWebviewWindow().listen<unknown>("tab_incoming", (e) => cb(e.payload)),
+  onMenuCommand: (cb) =>
+    getCurrentWebviewWindow().listen<string>("menu_command", (e) => cb(e.payload)),
   onTabDragTarget: (cb) => listen<string | null>("tab_drag_target", (e) => cb(e.payload)),
 };

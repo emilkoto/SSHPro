@@ -16,6 +16,8 @@ import {
   IconTrash,
   IconUser,
 } from "../icons";
+import { hostMatches } from "../hostSearch";
+import { SHORTCUT_LABEL } from "../shortcuts";
 import { childCategories } from "../tree";
 import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu";
 import { connectMenuItems, hostMenuItems, type HostActions } from "./hostMenu";
@@ -44,35 +46,25 @@ type Props = HostActions & {
   onDeleteCategory: (category: Category) => void;
   keyCount: number;
   onOpenKeys: () => void;
-  /** Ventana estrecha: queda una barra de iconos y el panel completo se abre por encima. */
-  compact: boolean;
+  /** Ventana estrecha: queda una tira de iconos y el panel completo se abre por encima. */
+  narrow: boolean;
+  /** Recogida a mano (en ventana ancha): también queda en la tira de iconos. */
+  collapsed: boolean;
+  onCollapsed: (collapsed: boolean) => void;
+  /** El panel completo está desplegado sobre el contenido (solo con la tira de iconos). */
+  overlay: boolean;
+  onOverlay: (open: boolean) => void;
 };
 
 const UNCATEGORIZED = "__sin_categoria__";
 
-function matches(host: Host, q: string): boolean {
-  const hay = [
-    host.name,
-    host.username,
-    host.notes,
-    ...host.tags,
-    ...host.endpoints.flatMap((e) => [e.label, e.address]),
-  ]
-    .join("\n")
-    .toLowerCase();
-  return q.split(/\s+/).every((word) => hay.includes(word));
-}
-
 export function Sidebar(raw: Props) {
-  const { compact } = raw;
-  /** Solo en modo compacto: el panel completo está desplegado sobre el contenido. */
-  const [open, setOpen] = useState(false);
+  const { narrow, onCollapsed, overlay, onOverlay } = raw;
+  const compact = narrow || raw.collapsed;
+  const open = compact && overlay;
+  const setOpen = onOverlay;
   const searchRef = useRef<HTMLInputElement>(null);
   const focusSearch = useRef(false);
-
-  useEffect(() => {
-    if (!compact) setOpen(false);
-  }, [compact]);
 
   useEffect(() => {
     if (!open) return;
@@ -83,7 +75,7 @@ export function Sidebar(raw: Props) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, setOpen]);
 
   // Abrir una sesión desde el panel desplegado lo recoge: lo que importa pasa a ser la pestaña.
   const props = useMemo<Props>(() => {
@@ -106,7 +98,7 @@ export function Sidebar(raw: Props) {
           }
         : undefined,
     };
-  }, [raw, compact]);
+  }, [raw, compact, setOpen]);
 
   const { vault, team, readonly, account, sync } = props;
   const { onOpenHost, onNewHost, onNewCategory, onEditCategory, onDeleteCategory } = props;
@@ -123,7 +115,7 @@ export function Sidebar(raw: Props) {
     const map = new Map<string, Host[]>();
     let count = 0;
     for (const host of vault.hosts) {
-      if (searching && !matches(host, q)) continue;
+      if (searching && !hostMatches(host, q)) continue;
       count++;
       const key =
         host.category_id !== null && categoryIds.has(host.category_id)
@@ -280,6 +272,9 @@ export function Sidebar(raw: Props) {
   const looseOpen = searching || !collapsed.has(UNCATEGORIZED);
 
   const hidden = compact && !open;
+  // En ventana estrecha el panel solo cabe por encima; en ancha, vuelve a su sitio.
+  const expand = () => (narrow ? setOpen(!open) : onCollapsed(false));
+  const collapse = () => (narrow ? setOpen(false) : onCollapsed(true));
   const accountTitle = account?.email
     ? `${account.email} · cuenta y sincronización`
     : "Sin cuenta: todo se guarda en este equipo";
@@ -290,10 +285,10 @@ export function Sidebar(raw: Props) {
         <div className="rail">
           <button
             className="icon-btn rail__btn"
-            title="Mostrar los hosts"
-            aria-label="Mostrar los hosts"
+            title={`Mostrar la barra lateral (${SHORTCUT_LABEL.sidebar})`}
+            aria-label="Mostrar la barra lateral"
             aria-expanded={open}
-            onClick={() => setOpen((v) => !v)}
+            onClick={expand}
           >
             <IconSidebar />
           </button>
@@ -343,15 +338,25 @@ export function Sidebar(raw: Props) {
       {compact && open && <div className="sidebar-backdrop" onMouseDown={() => setOpen(false)} />}
     <aside className={`sidebar${compact ? " sidebar--overlay" : ""}`} hidden={hidden}>
       <div className="sidebar__top">
-        {team && (
-          <TeamSwitcher
-            teams={vault.teams}
-            team={team}
-            onSelect={props.onSelectTeam}
-            onNewTeam={props.onNewTeam}
-            onManageTeam={props.onManageTeam}
-          />
-        )}
+        <div className="sidebar__head">
+          {team && (
+            <TeamSwitcher
+              teams={vault.teams}
+              team={team}
+              onSelect={props.onSelectTeam}
+              onNewTeam={props.onNewTeam}
+              onManageTeam={props.onManageTeam}
+            />
+          )}
+          <button
+            className="icon-btn sidebar__collapse"
+            title={`Ocultar la barra lateral (${SHORTCUT_LABEL.sidebar})`}
+            aria-label="Ocultar la barra lateral"
+            onClick={collapse}
+          >
+            <IconSidebar />
+          </button>
+        </div>
         <label className="search">
           <IconSearch />
           <input

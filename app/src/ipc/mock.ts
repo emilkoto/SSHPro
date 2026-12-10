@@ -551,6 +551,7 @@ export function createMockBackend(): Backend {
       return () => void tabListeners.delete(listener);
     },
     onTabDragTarget: async () => () => {},
+    onMenuCommand: async () => () => {},
 
     sftpList: async (sessionId, path) => sftp(sessionId).list(path),
     sftpMkdir: async (sessionId, path) => sftp(sessionId).mkdir(path),

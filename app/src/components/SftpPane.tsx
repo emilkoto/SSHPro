@@ -808,7 +808,7 @@ export function SftpPane({
         <span className="pane-head__title">{hostName}</span>
         <button
           className="icon-btn"
-          title={`Dividir a la derecha (${SHORTCUT_LABEL.splitRight})`}
+          title={`Poner a la derecha, en pantalla dividida (${SHORTCUT_LABEL.splitRight})`}
           aria-label={`Dividir a la derecha el panel de ${hostName}`}
           onClick={() => onSplit("row")}
         >
@@ -816,7 +816,7 @@ export function SftpPane({
         </button>
         <button
           className="icon-btn"
-          title={`Dividir abajo (${SHORTCUT_LABEL.splitDown})`}
+          title={`Poner abajo, en pantalla dividida (${SHORTCUT_LABEL.splitDown})`}
           aria-label={`Dividir abajo el panel de ${hostName}`}
           onClick={() => onSplit("column")}
         >
@@ -824,8 +824,8 @@ export function SftpPane({
         </button>
         <button
           className="icon-btn"
-          title={`Cerrar panel (${SHORTCUT_LABEL.close})`}
-          aria-label={`Cerrar el panel de ${hostName}`}
+          title={`Cerrar pestaña (${SHORTCUT_LABEL.closeTab})`}
+          aria-label={`Cerrar la pestaña de ${hostName}`}
           onClick={onClose}
         >
           <IconClose size={12} />

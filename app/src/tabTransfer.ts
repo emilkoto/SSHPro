@@ -1,9 +1,9 @@
 // Una pestaña que pasa de una ventana a otra: qué se entrega y cómo se recoge.
 //
-// La ventana de origen suelta cada panel (su sesión sigue viva en el núcleo) y
-// reúne una `TabTransfer`; la de destino monta los paneles a partir de ella.
+// La ventana de origen suelta el panel (su sesión sigue viva en el núcleo) y lo
+// entrega como `TabTransfer`; la de destino monta el panel a partir de ella.
 import type { Id, SessionKind } from "./ipc";
-import type { LayoutNode, PaneId } from "./layout";
+import type { PaneId } from "./layout";
 import type { SessionSnapshot, TabState } from "./useSession";
 
 export type PaneSnapshot = {
@@ -14,21 +14,16 @@ export type PaneSnapshot = {
   sftp?: { home: string | null; path: string | null; ready: boolean };
 };
 
-export type TransferPane = {
-  id: PaneId;
-  kind: SessionKind;
-  hostId: Id;
-  endpointId: Id | null;
-  title: string;
-  state: TabState;
-  snapshot: PaneSnapshot;
-};
-
 export type TabTransfer = {
   kind: "sshpro.tab";
-  layout: LayoutNode;
-  focused: PaneId;
-  panes: TransferPane[];
+  pane: {
+    kind: SessionKind;
+    hostId: Id;
+    endpointId: Id | null;
+    title: string;
+    state: TabState;
+    snapshot: PaneSnapshot;
+  };
 };
 
 export function isTabTransfer(value: unknown): value is TabTransfer {
@@ -37,9 +32,9 @@ export function isTabTransfer(value: unknown): value is TabTransfer {
     typeof v === "object" &&
     v !== null &&
     v.kind === "sshpro.tab" &&
-    typeof v.layout === "object" &&
-    Array.isArray(v.panes) &&
-    v.panes.length > 0
+    typeof v.pane === "object" &&
+    v.pane !== null &&
+    typeof v.pane.hostId === "string"
   );
 }
 

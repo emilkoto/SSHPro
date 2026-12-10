@@ -607,6 +607,78 @@ fn setup(app: &tauri::App) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// The macOS menu bar. Its shortcuts for tabs go to the focused window as
+/// `menu_command`; the system would otherwise take ⌘W to close the window.
+#[cfg(target_os = "macos")]
+fn install_menu(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+
+    let handle = app.handle();
+    let item = |id: &str, text: &str, shortcut: &str| {
+        MenuItemBuilder::with_id(id, text)
+            .accelerator(shortcut)
+            .build(handle)
+    };
+    let app_menu = SubmenuBuilder::new(handle, "SSHPro")
+        .about(None)
+        .separator()
+        .services()
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .quit()
+        .build()?;
+    let file = SubmenuBuilder::new(handle, "Archivo")
+        .item(&item("new_tab", "Nueva pestaña", "Cmd+T")?)
+        .item(&item("new_window", "Nueva ventana", "Cmd+N")?)
+        .separator()
+        .item(&item("close_tab", "Cerrar pestaña", "Cmd+W")?)
+        .item(&item("close_window", "Cerrar ventana", "Cmd+Shift+W")?)
+        .build()?;
+    // Without these the webview gets no copy, paste or undo shortcuts.
+    let edit = SubmenuBuilder::new(handle, "Edición")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .build()?;
+    let window = SubmenuBuilder::new(handle, "Ventana")
+        .minimize()
+        .maximize()
+        .separator()
+        .fullscreen()
+        .build()?;
+    let menu = MenuBuilder::new(handle)
+        .items(&[&app_menu, &file, &edit, &window])
+        .build()?;
+    app.set_menu(menu)?;
+
+    app.on_menu_event(|app, event| {
+        let Some(window) = app
+            .webview_windows()
+            .into_values()
+            .find(|w| w.is_focused().unwrap_or(false))
+        else {
+            return;
+        };
+        match event.id().as_ref() {
+            "close_window" => {
+                let _ = window.close();
+            }
+            id @ ("new_tab" | "new_window" | "close_tab") => {
+                let _ = app.emit_to(window.label(), "menu_command", id);
+            }
+            _ => {}
+        }
+    });
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -623,6 +695,8 @@ pub fn run() {
                     .blocking_show();
                 return Err(e.into());
             }
+            #[cfg(target_os = "macos")]
+            install_menu(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

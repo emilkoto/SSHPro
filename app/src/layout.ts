@@ -1,4 +1,4 @@
-// Árbol de distribución de una pestaña: nodos divididos y paneles hoja.
+// Árbol de distribución de una ventana: nodos divididos y hojas (grupos de pestañas).
 // Los paneles se pintan en una lista plana con posiciones absolutas calculadas
 // desde este árbol, de modo que reorganizarlo nunca desmonta un terminal.
 
@@ -23,7 +23,7 @@ export type Divider = {
 
 export type Direction = "left" | "right" | "up" | "down";
 
-/** Tamaño mínimo de un panel en píxeles. */
+/** Tamaño mínimo de una hoja en píxeles. */
 export const MIN_PANE_W = 180;
 export const MIN_PANE_H = 110;
 
@@ -35,19 +35,24 @@ export function leafIds(node: LayoutNode): PaneId[] {
   return node.kind === "leaf" ? [node.pane] : [...leafIds(node.a), ...leafIds(node.b)];
 }
 
-/** Sustituye la hoja `target` por una división que la contiene junto a `added`. */
+/**
+ * Sustituye la hoja `target` por una división que la contiene junto a `added`,
+ * que va después (a la derecha o debajo) o, con `before`, antes.
+ */
 export function splitLeaf(
   node: LayoutNode,
   target: PaneId,
   dir: SplitDir,
   added: PaneId,
+  before = false,
 ): LayoutNode {
   if (node.kind === "leaf") {
     if (node.pane !== target) return node;
-    return { kind: "split", id: `s${++splitSeq}`, dir, ratio: 0.5, a: node, b: leaf(added) };
+    const [a, b] = before ? [leaf(added), node] : [node, leaf(added)];
+    return { kind: "split", id: `s${++splitSeq}`, dir, ratio: 0.5, a, b };
   }
-  const a = splitLeaf(node.a, target, dir, added);
-  const b = a === node.a ? splitLeaf(node.b, target, dir, added) : node.b;
+  const a = splitLeaf(node.a, target, dir, added, before);
+  const b = a === node.a ? splitLeaf(node.b, target, dir, added, before) : node.b;
   return a === node.a && b === node.b ? node : { ...node, a, b };
 }
 
@@ -59,17 +64,6 @@ export function removeLeaf(node: LayoutNode, target: PaneId): LayoutNode | null 
   const b = removeLeaf(node.b, target);
   if (b === null) return a;
   return a === node.a && b === node.b ? node : { ...node, a, b };
-}
-
-/** Copia del árbol con otros ids de panel y de división: para una pestaña que llega de otra ventana. */
-export function remapLayout(node: LayoutNode, panes: Map<PaneId, PaneId>): LayoutNode {
-  if (node.kind === "leaf") return leaf(panes.get(node.pane) ?? node.pane);
-  return {
-    ...node,
-    id: `s${++splitSeq}`,
-    a: remapLayout(node.a, panes),
-    b: remapLayout(node.b, panes),
-  };
 }
 
 export function setRatio(node: LayoutNode, splitId: string, ratio: number): LayoutNode {

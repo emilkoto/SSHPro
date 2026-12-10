@@ -156,8 +156,12 @@ Reglas:
 - Tras `session_detach` que devuelve `true`, el canal de la ventana recibe un último evento `detached`: todo lo anterior ya se entregó y lo posterior queda retenido (hasta 8 MiB de salida de terminal; pasado ese límite se descarta la más antigua) hasta `session_attach`, que lo entrega en orden antes de seguir.
 - Una sesión soltada que nadie toma en 30 s se cierra. Al cerrarse una ventana se cierran las sesiones que tenía.
 - Si la sesión termina mientras está soltada, quien haga `session_attach` recibe lo retenido y el `closed`.
-- El contenido de `tab` es cosa de la interfaz (distribución de paneles, ids de sesión, pantalla serializada de cada terminal): el núcleo solo lo transporta.
+- El contenido de `tab` es cosa de la interfaz (el panel, el id de su sesión, la pantalla serializada del terminal): el núcleo solo lo transporta.
 - `tab_drag` sigue a una pestaña arrastrada fuera de su barra: devuelve la ventana que hay bajo el punto y emite a todas las ventanas el evento `tab_drag_target` (`string | null`: etiqueta de la ventana que la recibiría). Con `done: true` termina el arrastre (`tab_drag_target` vuelve a `null`).
+
+### Menú nativo (macOS)
+
+La barra de menús tiene «Nueva pestaña» (⌘T), «Nueva ventana» (⌘N), «Cerrar pestaña» (⌘W) y «Cerrar ventana» (⇧⌘W). Los tres primeros llegan a la ventana con el foco como evento `menu_command`, con el id `"new_tab"`, `"new_window"` o `"close_tab"`; cerrar la ventana lo hace el propio núcleo. En Windows y Linux no hay menú: los atajos (`app/src/shortcuts.ts`) los atiende la interfaz.
 
 ## Cuenta, teams y sincronización
 
