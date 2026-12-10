@@ -4,117 +4,117 @@
 
 # SSHPro
 
-**Cliente SSH y SFTP de escritorio, autoalojado y con sincronización cifrada de extremo a extremo.**
+**A self-hosted desktop SSH and SFTP client with end-to-end encrypted sync.**
 
-Tus hosts, tus claves y tu equipo, en tu propio servidor.
+Your hosts, your keys and your team, on your own server.
 
-[![Versión](https://img.shields.io/github/v/release/emilkoto/SSHPro?label=versi%C3%B3n&color=4fd1a5)](https://github.com/emilkoto/SSHPro/releases/latest)
+[![Release](https://img.shields.io/github/v/release/emilkoto/SSHPro?color=4fd1a5)](https://github.com/emilkoto/SSHPro/releases/latest)
 [![CI](https://github.com/emilkoto/SSHPro/actions/workflows/ci.yml/badge.svg)](https://github.com/emilkoto/SSHPro/actions/workflows/ci.yml)
-![Plataformas](https://img.shields.io/badge/plataformas-macOS%20%C2%B7%20Windows-333a47)
-![Hecho con](https://img.shields.io/badge/Tauri%202-Rust%20%C2%B7%20React%20%C2%B7%20Go-333a47)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows-333a47)
+![Built with](https://img.shields.io/badge/Tauri%202-Rust%20%C2%B7%20React%20%C2%B7%20Go-333a47)
 
-[**Descargar**](https://github.com/emilkoto/SSHPro/releases/latest) · [Desplegar el servidor](server/README.md) · [Cómo se cifra](docs/crypto.md)
+[**Download**](https://github.com/emilkoto/SSHPro/releases/latest) · [Deploy the server](server/README.md) · [How encryption works](docs/crypto.md)
 
 <br />
 
-<img src="docs/img/sesiones.png" width="820" alt="Un terminal y un explorador SFTP del mismo servidor, lado a lado" />
+<img src="docs/img/sessions.png" width="820" alt="A terminal and an SFTP browser for the same server, side by side" />
 
 </div>
 
-## Qué hace
+## Features
 
-- **Terminales SSH en pestañas y en pantalla dividida.** Arrastra una pestaña al borde de otra para verlas a la vez, como los grupos de editores de VS Code, o sácala a otra ventana sin cortar la sesión.
-- **Explorador SFTP.** Arrastra archivos desde Finder o el Explorador, compara este equipo con el servidor en vista dividida y edita archivos remotos sin salir de la app.
-- **Hosts con varias direcciones.** Cada host puede tener varias entradas (VPN, IP pública…); la app prueba cuál responde y entra por ella.
-- **Claves SSH dentro de la app.** Impórtalas, pégalas o genéralas (Ed25519, ECDSA, RSA). Se guardan cifradas y su contenido nunca se muestra.
-- **Teams.** Comparte hosts y claves con tu equipo, con roles de administrador, miembro y solo lectura.
-- **Funciona sin conexión.** Todo vive en una bóveda local cifrada y se sincroniza cuando hay red. También funciona sin cuenta, solo en tu equipo.
-- **Ocho temas de terminal,** fuente, tamaño y cursor a tu gusto, en español o en inglés.
+- **SSH terminals in tabs and split view.** Drag a tab to the edge of another to see both at once, like editor groups in VS Code, or pull it out into another window without dropping the session.
+- **SFTP browser.** Drag files in from Finder or Explorer, compare this computer with the server in a split view, and edit remote files without leaving the app.
+- **Hosts with several addresses.** A host can have several endpoints (VPN, public IP…); the app finds the one that answers and connects through it.
+- **SSH keys inside the app.** Import, paste or generate them (Ed25519, ECDSA, RSA). They are stored encrypted and their contents are never shown.
+- **Teams.** Share hosts and keys with your team, with admin, member and read-only roles.
+- **Works offline.** Everything lives in an encrypted local vault and syncs when there is a connection. It also works with no account at all, on your machine only.
+- **Eight terminal themes,** with your choice of font, size and cursor, in English or Spanish.
 
 <div align="center">
-<img src="docs/img/ajustes.png" width="820" alt="Ajustes del terminal con los ocho temas" />
+<img src="docs/img/settings.png" width="820" alt="Terminal settings with the eight themes" />
 </div>
 
-## Privacidad por diseño
+## Private by design
 
-El servidor es de **conocimiento cero**: la app cifra todo antes de enviarlo y el servidor solo guarda bloques opacos. Quien administra el servidor no puede leer tus hosts, tus claves ni el nombre de tus teams.
+The server is **zero-knowledge**: the app encrypts everything before sending it and the server only stores opaque blobs. Whoever runs the server cannot read your hosts, your keys or the names of your teams.
 
 | | |
 |---|---|
-| Derivación de claves | Argon2id |
-| Intercambio de claves | X25519 |
-| Cifrado | XChaCha20-Poly1305 |
-| Contraseñas recordadas | En el llavero del sistema; no se sincronizan |
+| Key derivation | Argon2id |
+| Key exchange | X25519 |
+| Encryption | XChaCha20-Poly1305 |
+| Remembered passwords | In the system keychain; never synced |
 
-El detalle está en [docs/crypto.md](docs/crypto.md) y [docs/sync.md](docs/sync.md).
+The details are in [docs/crypto.md](docs/crypto.md) and [docs/sync.md](docs/sync.md) (in Spanish).
 
-## Instalar
+## Install
 
-Descarga el instalador de la [última versión](https://github.com/emilkoto/SSHPro/releases/latest):
+Download the installer from the [latest release](https://github.com/emilkoto/SSHPro/releases/latest):
 
-| Sistema | Archivo |
+| System | File |
 |---|---|
-| macOS (Apple Silicon e Intel) | `SSHPro_x.y.z_universal.dmg` |
-| Windows 10 y 11 (64 bits) | `SSHPro_x.y.z_x64-setup.exe` |
+| macOS (Apple Silicon and Intel) | `SSHPro_x.y.z_universal.dmg` |
+| Windows 10 and 11 (64-bit) | `SSHPro_x.y.z_x64-setup.exe` |
 
-Los instaladores **no están firmados**, así que el sistema avisa la primera vez:
+The installers are **not signed**, so the system warns you the first time:
 
-- **macOS:** abre el `.dmg`, arrastra SSHPro a Aplicaciones y, la primera vez, ábrela con clic derecho → *Abrir*. Si macOS dice que está dañada, ejecuta `xattr -dr com.apple.quarantine /Applications/SSHPro.app`.
-- **Windows:** en el aviso de SmartScreen, pulsa *Más información* → *Ejecutar de todas formas*.
+- **macOS:** open the `.dmg`, drag SSHPro to Applications and, the first time, open it with right-click → *Open*. If macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/SSHPro.app`.
+- **Windows:** on the SmartScreen prompt, click *More info* → *Run anyway*.
 
-## Servidor propio
+## Your own server
 
-El backend es un único binario en Go con una base SQLite. Se despliega con Docker Compose en un par de minutos:
+The backend is a single Go binary with a SQLite database. It deploys with Docker Compose in a couple of minutes:
 
 ```sh
 git clone https://github.com/emilkoto/SSHPro.git && cd SSHPro/server
-cp .env.example .env      # rellena SSHPRO_PEPPER y SSHPRO_BOOTSTRAP_TOKEN
+cp .env.example .env      # fill in SSHPRO_PEPPER and SSHPRO_BOOTSTRAP_TOKEN
 docker compose up -d --build
 ```
 
-La guía completa (HTTPS, primer usuario, copias de seguridad, actualizaciones de la app) está en [server/README.md](server/README.md).
+The full guide (HTTPS, first user, backups, app updates) is in [server/README.md](server/README.md) (in Spanish).
 
-## Atajos
+## Shortcuts
 
-| Acción | macOS | Windows / Linux |
+| Action | macOS | Windows / Linux |
 |---|---|---|
-| Nueva pestaña (buscar un host) | ⌘T | Ctrl+Shift+T |
-| Nueva ventana | ⌘N | Ctrl+Shift+N |
-| Cerrar pestaña | ⌘W | Ctrl+Shift+W |
-| Pestaña siguiente / anterior | ⇧⌘] / ⇧⌘[ | Ctrl+Tab / Ctrl+Shift+Tab |
-| Poner la pestaña a la derecha / abajo | ⌘D / ⇧⌘D | Ctrl+Shift+D / Ctrl+Shift+E |
-| Pasar el foco a otro grupo | ⌥⌘ + flechas | Ctrl+Alt + flechas |
-| Barra lateral | ⌘B | Ctrl+Shift+B |
-| Ajustes | ⌘, | Ctrl+, |
+| New tab (search for a host) | ⌘T | Ctrl+Shift+T |
+| New window | ⌘N | Ctrl+Shift+N |
+| Close tab | ⌘W | Ctrl+Shift+W |
+| Next / previous tab | ⇧⌘] / ⇧⌘[ | Ctrl+Tab / Ctrl+Shift+Tab |
+| Put the tab on the right / below | ⌘D / ⇧⌘D | Ctrl+Shift+D / Ctrl+Shift+E |
+| Move focus to another group | ⌥⌘ + arrows | Ctrl+Alt + arrows |
+| Sidebar | ⌘B | Ctrl+Shift+B |
+| Settings | ⌘, | Ctrl+, |
 
-## Desarrollo
+## Development
 
-Hace falta Rust estable (rustup), Node 20 o posterior y Go 1.24 o posterior.
+You need stable Rust (rustup), Node 20 or later and Go 1.24 or later.
 
 ```sh
-# App de escritorio
+# Desktop app
 cd app && npm install && npm run tauri dev
 
-# Solo la interfaz, en el navegador y con un núcleo simulado
+# The interface alone, in a browser with a simulated core
 cd app && npm run dev
 
-# Crates Rust
+# Rust crates
 cargo test --workspace
 
 # Backend
 cd server && go test ./... && go run ./cmd/sshpro-server
 ```
 
-| Carpeta | Contenido |
+| Folder | Contents |
 |---|---|
-| `app/` | Interfaz React y shell Tauri (`app/src-tauri/`) |
-| `core/` | Núcleo Rust: SSH, SFTP, bóveda local y motor de sincronización |
-| `crypto/` | Criptografía, compartida por escritorio y móvil |
-| `server/` | Backend Go + SQLite |
-| `api/openapi.yaml` | Contrato entre la app y el backend |
-| `docs/` | Especificaciones de cifrado, sincronización e IPC |
+| `app/` | React interface and Tauri shell (`app/src-tauri/`) |
+| `core/` | Rust core: SSH, SFTP, local vault and sync engine |
+| `crypto/` | Cryptography, shared by desktop and mobile |
+| `server/` | Go + SQLite backend |
+| `api/openapi.yaml` | Contract between the app and the backend |
+| `docs/` | Encryption, sync and IPC specifications |
 
-### Compilar los instaladores
+### Building the installers
 
 ```sh
 ./scripts/set-version.sh 1.0.0
@@ -122,10 +122,10 @@ cd server && go test ./... && go run ./cmd/sshpro-server
 # macOS, universal
 cd app && npm run tauri build -- --target universal-apple-darwin --bundles app,dmg
 
-# Windows x64, desde macOS
+# Windows x64, from macOS
 ./scripts/build-windows.sh
 ```
 
-El script de Windows necesita, una sola vez, `rustup target add x86_64-pc-windows-msvc`, `brew install llvm lld`, `cargo install --locked cargo-xwin` y Docker Desktop en marcha (el instalador se empaqueta con `makensis` dentro de un contenedor). Al ejecutarlo se acepta la licencia del SDK de Microsoft que descarga `cargo-xwin`.
+The Windows script needs, once, `rustup target add x86_64-pc-windows-msvc`, `brew install llvm lld`, `cargo install --locked cargo-xwin` and Docker Desktop running (the installer is packed by `makensis` inside a container). Running it accepts the licence of the Microsoft SDK that `cargo-xwin` downloads.
 
-El plan del proyecto y sus fases están en [PLAN.md](PLAN.md).
+The project plan and its phases are in [PLAN.md](PLAN.md) (in Spanish).
