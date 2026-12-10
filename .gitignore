@@ -27,3 +27,6 @@ data/
 Thumbs.db
 .idea/
 .vscode/
+
+# Paquetes de actualización generados
+/dist/

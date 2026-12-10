@@ -25,6 +25,7 @@ security:
   - bearer: []
 tags:
   - name: system
+  - name: updates
   - name: auth
   - name: account
   - name: teams
@@ -43,6 +44,79 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Health" }
+
+  /v1/updates/{target}/{arch}:
+    get:
+      tags: [updates]
+      operationId: checkUpdate
+      security: []
+      description: |
+        Update check of the desktop app (Tauri updater, dynamic server).
+        Public: an app that is not signed in must still be able to update.
+        The server only reports the release its admin published; the app
+        compares `version` with the installed one and verifies the artifact
+        against the public key it embeds. Query parameters are ignored.
+      parameters:
+        - name: target
+          in: path
+          required: true
+          description: Operating system as the updater names it.
+          schema: { type: string, examples: [darwin, windows, linux] }
+        - name: arch
+          in: path
+          required: true
+          schema: { type: string, examples: [aarch64, x86_64] }
+      responses:
+        "200":
+          description: The published release for this platform
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpdateInfo" }
+        "204":
+          description: |
+            Nothing to offer for this platform: no release published, the
+            platform is not part of it, its file is missing, or the
+            published manifest is invalid.
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/updates/files/{name}:
+    get:
+      tags: [updates]
+      operationId: downloadUpdate
+      security: []
+      description: |
+        Downloads an artifact of the published release. Public. Only files
+        named by the current release exist; supports `Range` requests. Not
+        subject to the response timeout of the other routes: the download
+        is only dropped when it makes no progress.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: File name, as it appears in `UpdateInfo.url`.
+          schema: { type: string, maxLength: 255 }
+        - name: Range
+          in: header
+          schema: { type: string }
+      responses:
+        "200":
+          description: The whole file
+          headers:
+            Accept-Ranges: { schema: { type: string, const: bytes } }
+            Last-Modified: { schema: { type: string } }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "206":
+          description: The requested range
+          headers:
+            Content-Range: { schema: { type: string } }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "416": { description: Range not satisfiable }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /v1/auth/prelogin:
     post:
@@ -723,6 +797,24 @@ components:
     Role:
       type: string
       enum: [admin, member, readonly]
+
+    UpdateInfo:
+      type: object
+      description: Response format of Tauri's updater for a dynamic server.
+      required: [version, url, signature]
+      properties:
+        version: { type: string, examples: ["0.2.0"] }
+        url:
+          type: string
+          format: uri
+          description: |
+            Absolute URL of `GET /v1/updates/files/{name}`, built from the
+            host and scheme of the request.
+        signature:
+          type: string
+          description: Content of the artifact's `.sig` file.
+        notes: { type: string, description: Omitted when empty. }
+        pub_date: { type: string, format: date-time, description: Omitted when empty. }
 
     Error:
       type: object

@@ -1,6 +1,7 @@
 // Utilidades del explorador SFTP: rutas remotas (siempre POSIX), formatos y
 // detección de archivos de texto.
 import type { FileEntry } from "./ipc";
+import { getLanguage, type Language } from "./i18n";
 
 export const parentPath = (path: string): string => {
   if (path === "/" || path === "") return "/";
@@ -27,6 +28,46 @@ export function pathSegments(path: string): { name: string; path: string }[] {
   return out;
 }
 
+// ── Rutas de este equipo (panel local): «/» en macOS/Linux, «\» y unidades en Windows ──
+
+/** Raíz de una ruta de Windows: `C:\`, `\\servidor\recurso`, con o sin el prefijo `\\?\`. */
+const WINDOWS_ROOT = /^(\\\\\?\\)?([A-Za-z]:\\?|\\\\[^\\]+\\[^\\]+\\?)/;
+
+/** Migas de una ruta local absoluta, como `pathSegments` pero también con rutas de Windows. */
+export function localSegments(path: string): { name: string; path: string }[] {
+  if (path.startsWith("/")) return pathSegments(path);
+  const m = WINDOWS_ROOT.exec(path);
+  if (!m) return [{ name: path, path }];
+  const rootName = m[2].endsWith("\\") ? m[2] : `${m[2]}\\`;
+  let acc = (m[1] ?? "") + rootName;
+  const out = [{ name: rootName, path: acc }];
+  for (const part of path.slice(m[0].length).split(/[\\/]/).filter(Boolean)) {
+    acc += acc.endsWith("\\") ? part : `\\${part}`;
+    out.push({ name: part, path: acc });
+  }
+  return out;
+}
+
+export const localBaseName = (path: string): string => {
+  const segments = localSegments(path);
+  return segments[segments.length - 1].name;
+};
+
+/** Carpeta que contiene `path`, o null si es una raíz. */
+export const localParent = (path: string): string | null => {
+  const segments = localSegments(path);
+  return segments.length > 1 ? segments[segments.length - 2].path : null;
+};
+
+/** ¿Son la misma carpeta local? Ignora la barra final, el prefijo `\\?\` y, en Windows, las mayúsculas. */
+export function sameLocalPath(a: string, b: string): boolean {
+  const normal = (path: string) => {
+    if (path.startsWith("/")) return path.length > 1 ? path.replace(/\/+$/, "") : path;
+    return path.replace(/^\\\\\?\\/, "").replace(/[\\/]+$/, "").toLowerCase();
+  };
+  return normal(a) === normal(b);
+}
+
 const UNITS = ["B", "KB", "MB", "GB", "TB"];
 
 /** Tamaño legible en unidades binarias: "1,2 MB". */
@@ -39,23 +80,37 @@ export function formatBytes(bytes: number): string {
     unit++;
   }
   const digits = unit === 0 || value >= 100 ? 0 : 1;
-  return `${value.toLocaleString("es", { maximumFractionDigits: digits, minimumFractionDigits: 0 })} ${UNITS[unit]}`;
+  return `${value.toLocaleString(getLanguage(), { maximumFractionDigits: digits, minimumFractionDigits: 0 })} ${UNITS[unit]}`;
 }
 
-const dateFormat = new Intl.DateTimeFormat("es", { day: "2-digit", month: "short", year: "numeric" });
-const timeFormat = new Intl.DateTimeFormat("es", {
-  day: "2-digit",
-  month: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-});
+type DateFormats = { date: Intl.DateTimeFormat; time: Intl.DateTimeFormat };
+const dateFormats = new Map<Language, DateFormats>();
+
+/** Formatos de fecha del idioma activo (se crean una vez por idioma). */
+function formatsFor(language: Language): DateFormats {
+  let formats = dateFormats.get(language);
+  if (!formats) {
+    formats = {
+      date: new Intl.DateTimeFormat(language, { day: "2-digit", month: "short", year: "numeric" }),
+      time: new Intl.DateTimeFormat(language, {
+        day: "2-digit",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    };
+    dateFormats.set(language, formats);
+  }
+  return formats;
+}
 
 /** Fecha corta: con hora si es de los últimos seis meses, con año si no (como `ls -l`). */
 export function formatModified(seconds: number | null): string {
   if (seconds === null) return "—";
   const date = new Date(seconds * 1000);
   const recent = Math.abs(Date.now() - date.getTime()) < 182 * 86400_000;
-  return (recent ? timeFormat : dateFormat).format(date);
+  const formats = formatsFor(getLanguage());
+  return (recent ? formats.time : formats.date).format(date);
 }
 
 /** Bits de modo Unix como `rwxr-xr-x` (con setuid, setgid y sticky). */

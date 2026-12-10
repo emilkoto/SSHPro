@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import {
   backend,
   errorMessage,
@@ -9,21 +9,31 @@ import {
   type Id,
   type SessionKind,
   type SyncStatus,
+  type Team,
   type Vault,
 } from "./ipc";
-import { IconClose, IconGrid, IconSftp } from "./icons";
+import { loadHostSort, saveHostSort, type HostSort } from "./hostSort";
+import { getLanguage, t, useLanguage, type PlainKey } from "./i18n";
+import { IconClose, IconGrid, IconPlus, IconSftp } from "./icons";
 import { AccountDialog } from "./components/AccountDialog";
 import { AdminDialog, type AdminTab } from "./components/AdminDialog";
+import { BackupDialog } from "./components/BackupDialog";
 import { CategoryDialog } from "./components/CategoryDialog";
+import { ContextMenu, type MenuItem, type MenuState } from "./components/ContextMenu";
+import { DockOverlay } from "./components/DockOverlay";
 import { ForcePasswordDialog } from "./components/ForcePasswordDialog";
 import { HomeView } from "./components/HomeView";
 import { HostEditor } from "./components/HostEditor";
+import { HostPicker } from "./components/HostPicker";
 import { KeysDialog } from "./components/KeysDialog";
 import { ConfirmDialog } from "./components/Modal";
+import { PublishDialog } from "./components/PublishDialog";
 import { Sidebar } from "./components/Sidebar";
-import { SplitView, type Pane } from "./components/SplitView";
+import { SplitView } from "./components/SplitView";
 import { TeamCreateDialog, TeamManageDialog } from "./components/TeamsDialog";
+import { UpdateBanner } from "./components/UpdateBanner";
 import type { TabState } from "./components/TerminalPane";
+import { createDockDrag } from "./dockDrag";
 import {
   computeLayout,
   leaf,
@@ -32,19 +42,22 @@ import {
   removeLeaf,
   setRatio,
   splitLeaf,
-  type LayoutNode,
+  type Direction,
   type PaneId,
   type SplitDir,
 } from "./layout";
-import { matchPaneCommand } from "./shortcuts";
-
-type Tab = {
-  key: string;
-  layout: LayoutNode;
-  /** Paneles en orden de creación. */
-  panes: Pane[];
-  focused: PaneId;
-};
+import { matchNewTab, matchPaneCommand, SHORTCUT_LABEL } from "./shortcuts";
+import {
+  detachPane,
+  moveTab,
+  swapPanes,
+  tabOfPane,
+  type DockResult,
+  type DockSource,
+  type Pane,
+  type Tab,
+} from "./tabs";
+import { useUpdater } from "./updater";
 
 // El estado de la pestaña es el del panel más urgente.
 const URGENCY: TabState[] = ["attention", "connecting", "closed", "connected"];
@@ -62,6 +75,10 @@ type Dialog =
   | { kind: "host"; host: Host | null; categoryId: Id | null }
   | { kind: "category"; category: Category | null; parentId: Id | null }
   | { kind: "keys" }
+  | { kind: "backup" }
+  | { kind: "publish"; host: Host }
+  // Selector de host para una pestaña nueva.
+  | { kind: "picker" }
   | { kind: "account" }
   | { kind: "admin"; tab: AdminTab }
   // `teamId` ausente = el team seleccionado. `fromAdmin`: al cerrar se vuelve al panel de administración.
@@ -81,24 +98,30 @@ function teamSlice(vault: Vault, teamId: Id | null): Vault {
   };
 }
 
-const STATE_LABEL: Record<TabState, string> = {
-  connecting: "Conectando",
-  attention: "Esperando tu respuesta",
-  connected: "Conectado",
-  closed: "Desconectado",
+const STATE_LABEL: Record<TabState, PlainKey> = {
+  connecting: "app.state.connecting",
+  attention: "app.state.attention",
+  connected: "app.state.connected",
+  closed: "app.state.closed",
 };
 
 export function App() {
+  // Suscribe la raíz al idioma: al cambiarlo se repinta todo el árbol.
+  const language = useLanguage();
   const [vault, setVault] = useState<Vault | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** Aviso de algo que salió bien y no se ve en pantalla (p. ej. un host copiado a otro team). */
+  const [okNotice, setOkNotice] = useState<string | null>(null);
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [activeKey, setActiveKey] = useState<string | null>(null); // null = vista "Hosts"
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [account, setAccount] = useState<AccountState | null>(null);
   const [sync, setSync] = useState<SyncStatus | null>(null);
   const [teamId, setTeamId] = useState<Id | null>(() => localStorage.getItem(TEAM_KEY));
+  const [sort, setSort] = useState<HostSort>(loadHostSort);
+  const updater = useUpdater();
   const nextTab = useRef(1);
   const nextPane = useRef(1);
   const tabsRef = useRef(tabs);
@@ -136,8 +159,17 @@ export function App() {
     ]);
   }, [reload]);
 
+  // El núcleo traduce sus propios mensajes y diálogos nativos: se le dice el idioma antes de
+  // la primera carga y cada vez que cambia.
+  const coreLanguage = useRef<Promise<void> | null>(null);
   useEffect(() => {
-    void reloadSession();
+    coreLanguage.current = backend.appSetLanguage(language).catch(() => {});
+  }, [language]);
+
+  useEffect(() => {
+    void (coreLanguage.current ?? backend.appSetLanguage(getLanguage()).catch(() => {})).then(
+      () => reloadSession(),
+    );
     backend.appInfo().then(setInfo, () => setInfo(null));
   }, [reloadSession]);
 
@@ -165,6 +197,11 @@ export function App() {
     setDialog(null);
   }, [mustChangePassword]);
 
+  const changeSort = useCallback((next: HostSort) => {
+    setSort(next);
+    saveHostSort(next);
+  }, []);
+
   const selectTeam = useCallback((id: Id) => {
     setTeamId(id);
     localStorage.setItem(TEAM_KEY, id);
@@ -183,6 +220,12 @@ export function App() {
     return () => window.clearTimeout(t);
   }, [notice]);
 
+  useEffect(() => {
+    if (!okNotice) return;
+    const t = window.setTimeout(() => setOkNotice(null), 6000);
+    return () => window.clearTimeout(t);
+  }, [okNotice]);
+
   const newPane = (host: Host, endpointId: Id | null, kind: SessionKind): Pane => ({
     id: `p${nextPane.current++}`,
     kind,
@@ -192,8 +235,10 @@ export function App() {
     state: "connecting",
   });
 
+  const newTabKey = useCallback(() => `t${nextTab.current++}`, []);
+
   const openSession = useCallback((host: Host, endpointId: Id | null, kind: SessionKind) => {
-    const key = `t${nextTab.current++}`;
+    const key = newTabKey();
     const pane = newPane(host, endpointId, kind);
     setTabs((prev) => [...prev, { key, layout: leaf(pane.id), panes: [pane], focused: pane.id }]);
     setActiveKey(key);
@@ -207,16 +252,12 @@ export function App() {
     [openSession],
   );
 
-  const updateTab = useCallback((key: string, fn: (tab: Tab) => Tab) => {
+  /** Cambia la pestaña que contiene `paneId` (un panel puede cambiar de pestaña: se busca cada vez). */
+  const updateTabOf = useCallback((paneId: PaneId, fn: (tab: Tab) => Tab) => {
     setTabs((prev) => {
-      let changed = false;
-      const next = prev.map((t) => {
-        if (t.key !== key) return t;
-        const u = fn(t);
-        if (u !== t) changed = true;
-        return u;
-      });
-      return changed ? next : prev;
+      const tab = tabOfPane(prev, paneId);
+      const next = tab && fn(tab);
+      return !tab || next === tab ? prev : prev.map((t) => (t === tab ? next! : t));
     });
   }, []);
 
@@ -236,14 +277,13 @@ export function App() {
    */
   const splitPane = useCallback(
     (
-      tabKey: string,
       paneId: PaneId,
       dir: SplitDir,
       other?: Host,
       change?: Partial<Pick<Pane, "kind" | "endpointId" | "title">>,
     ) => {
       const id = `p${nextPane.current++}`;
-      updateTab(tabKey, (tab) => {
+      updateTabOf(paneId, (tab) => {
         const source = tab.panes.find((p) => p.id === paneId);
         if (!source || tab.panes.some((p) => p.id === id)) return tab;
         const pane: Pane = other
@@ -264,18 +304,18 @@ export function App() {
         };
       });
     },
-    [updateTab],
+    [updateTabOf],
   );
 
   const closePane = useCallback(
-    (tabKey: string, paneId: PaneId) => {
-      const tab = tabsRef.current.find((t) => t.key === tabKey);
-      if (!tab || !tab.panes.some((p) => p.id === paneId)) return;
+    (paneId: PaneId) => {
+      const tab = tabOfPane(tabsRef.current, paneId);
+      if (!tab) return;
       if (tab.panes.length === 1) {
-        closeTab(tabKey); // el último panel se lleva la pestaña
+        closeTab(tab.key); // el último panel se lleva la pestaña
         return;
       }
-      updateTab(tabKey, (t) => {
+      updateTabOf(paneId, (t) => {
         const layout = removeLeaf(t.layout, paneId);
         if (!layout) return t;
         // El foco pasa al panel anterior en el orden del árbol (o al siguiente).
@@ -285,29 +325,42 @@ export function App() {
         return { ...t, layout, panes: t.panes.filter((p) => p.id !== paneId), focused };
       });
     },
-    [closeTab, updateTab],
+    [closeTab, updateTabOf],
   );
 
   const focusPane = useCallback(
-    (tabKey: string, paneId: PaneId) =>
-      updateTab(tabKey, (t) => (t.focused === paneId ? t : { ...t, focused: paneId })),
-    [updateTab],
+    (paneId: PaneId) =>
+      updateTabOf(paneId, (t) => (t.focused === paneId ? t : { ...t, focused: paneId })),
+    [updateTabOf],
   );
 
   const setPaneState = useCallback(
-    (tabKey: string, paneId: PaneId, state: TabState) =>
-      updateTab(tabKey, (t) =>
+    (paneId: PaneId, state: TabState) =>
+      updateTabOf(paneId, (t) =>
         t.panes.some((p) => p.id === paneId && p.state !== state)
           ? { ...t, panes: t.panes.map((p) => (p.id === paneId ? { ...p, state } : p)) }
           : t,
       ),
-    [updateTab],
+    [updateTabOf],
   );
+
+  const setSplitRatio = useCallback((splitId: string, ratio: number) => {
+    setTabs((prev) => {
+      let changed = false;
+      const next = prev.map((t) => {
+        const layout = setRatio(t.layout, splitId, ratio);
+        if (layout === t.layout) return t;
+        changed = true;
+        return { ...t, layout };
+      });
+      return changed ? next : prev;
+    });
+  }, []);
 
   /** SFTP junto a un terminal conectado: mismo host y, si se puede saber, mismo endpoint. */
   const openSftpBeside = useCallback(
-    (tabKey: string, paneId: PaneId, endpointLabel: string | null) => {
-      const source = tabsRef.current.find((t) => t.key === tabKey)?.panes.find((p) => p.id === paneId);
+    (paneId: PaneId, endpointLabel: string | null) => {
+      const source = tabOfPane(tabsRef.current, paneId)?.panes.find((p) => p.id === paneId);
       if (!source) return;
       const host = vaultRef.current?.hosts.find((h) => h.id === source.hostId);
       // Un terminal en automático solo conoce la etiqueta del endpoint que eligió el núcleo:
@@ -317,7 +370,7 @@ export function App() {
         const matches = host.endpoints.filter((e) => e.label === endpointLabel);
         if (matches.length === 1) endpointId = matches[0].id;
       }
-      splitPane(tabKey, paneId, "row", undefined, {
+      splitPane(paneId, "row", undefined, {
         kind: "sftp",
         endpointId,
         title: host ? paneTitle(host, endpointId) : source.title,
@@ -329,29 +382,115 @@ export function App() {
   const openHostInSplit = useCallback(
     (host: Host) => {
       const tab = tabsRef.current.find((t) => t.key === activeKeyRef.current);
-      if (tab) splitPane(tab.key, tab.focused, "row", host);
+      if (tab) splitPane(tab.focused, "row", host);
       else openHost(host, null);
     },
     [openHost, splitPane],
   );
 
+  // ── Reorganizar pestañas y paneles: arrastrando (dockDrag.ts) o desde el menú contextual ──
+  const tabbarRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  /** Lo que se está arrastrando, para atenuarlo en la barra de pestañas. */
+  const [dragging, setDragging] = useState<DockSource | null>(null);
+  const [dock] = useState(() =>
+    createDockDrag({
+      tabs: () => tabsRef.current,
+      activeKey: () => activeKeyRef.current,
+      setTabs,
+      setActiveKey,
+      tabbar: () => tabbarRef.current,
+      stage: () => stageRef.current,
+      newTabKey,
+      onSource: (source) => {
+        if (source) setMenu(null);
+        setDragging(source);
+      },
+    }),
+  );
+
+  const applyDock = (result: DockResult | null) => {
+    if (!result) return;
+    setTabs(result.tabs);
+    setActiveKey(result.active);
+  };
+
+  const openTabMenu = (e: MouseEvent, tab: Tab) => {
+    e.preventDefault();
+    const i = tabsRef.current.findIndex((other) => other.key === tab.key);
+    const move = (to: number) => setTabs((prev) => moveTab(prev, tab.key, to));
+    const items: MenuItem[] = [
+      { label: t("dock.moveLeft"), disabled: i <= 0, onSelect: () => move(i - 1) },
+      {
+        label: t("dock.moveRight"),
+        disabled: i >= tabsRef.current.length - 1,
+        onSelect: () => move(i + 1),
+      },
+      { kind: "separator" },
+      { label: t("dock.closeTab"), onSelect: () => closeTab(tab.key) },
+    ];
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  };
+
+  /** Menú de la cabecera de un panel: lo mismo que se hace arrastrándolo. */
+  const openPaneMenu = (e: MouseEvent, pane: Pane) => {
+    const tab = tabOfPane(tabsRef.current, pane.id);
+    if (!tab) return;
+    const rects = computeLayout(tab.layout).rects;
+    // «Mover a la izquierda» cambia el sitio con el panel vecino de ese lado.
+    const swap = (dir: Direction, label: string): MenuItem => {
+      const other = neighbor(rects, pane.id, dir);
+      return {
+        label,
+        disabled: other === null,
+        onSelect: () => other && applyDock(swapPanes(tabsRef.current, pane.id, other)),
+      };
+    };
+    const items: MenuItem[] = [
+      {
+        label: t("dock.toNewTab"),
+        disabled: tab.panes.length < 2,
+        onSelect: () => {
+          const current = tabsRef.current;
+          const at = current.findIndex((other) => other.panes.some((p) => p.id === pane.id));
+          applyDock(detachPane(current, pane.id, at + 1, newTabKey()));
+        },
+      },
+      { kind: "separator" },
+      swap("left", t("dock.moveLeft")),
+      swap("right", t("dock.moveRight")),
+      swap("up", t("dock.moveUp")),
+      swap("down", t("dock.moveDown")),
+    ];
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  };
+
   // Atajos de paneles. En captura, para que xterm no los envíe al shell remoto.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const command = matchPaneCommand(e);
-      if (!command || dialogOpenRef.current) return;
+      const newTab = matchNewTab(e);
+      const command = newTab ? null : matchPaneCommand(e);
+      if ((!newTab && !command) || dialogOpenRef.current) return;
       // Con un diálogo de ventana abierto (p. ej. el editor de archivos) las teclas son suyas.
       if (document.querySelector(".modal-backdrop--window")) return;
+      if (newTab) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat && vaultRef.current) setDialog({ kind: "picker" });
+        return;
+      }
+      if (!command) return;
       const tab = tabsRef.current.find((t) => t.key === activeKeyRef.current);
       if (!tab) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return;
-      if (command.type === "split") splitPane(tab.key, tab.focused, command.dir);
-      else if (command.type === "close") closePane(tab.key, tab.focused);
+      if (command.type === "split") splitPane(tab.focused, command.dir);
+      else if (command.type === "close") closePane(tab.focused);
       else {
         const target = neighbor(computeLayout(tab.layout).rects, tab.focused, command.dir);
-        if (target) focusPane(tab.key, target);
+        if (target) focusPane(target);
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -381,12 +520,24 @@ export function App() {
     );
   }, []);
 
+  const duplicateHost = (host: Host) => {
+    backend.hostDuplicate(host.id, t("app.copyName", { name: host.name })).then(upsertHost, (e) =>
+      setNotice(errorMessage(e)),
+    );
+  };
+
+  const moveHost = (host: Host, categoryId: Id | null) => {
+    backend.hostSetCategory(host.id, categoryId).then(upsertHost, (e) =>
+      setNotice(errorMessage(e)),
+    );
+  };
+
   const askDeleteHost = (host: Host) =>
     setDialog({
       kind: "confirm",
-      title: "Eliminar host",
-      message: `¿Eliminar «${host.name}»? Esta acción no se puede deshacer.`,
-      confirmLabel: "Eliminar",
+      title: t("app.deleteHost.title"),
+      message: t("app.deleteHost.message", { name: host.name }),
+      confirmLabel: t("common.delete"),
       run: async () => {
         await backend.hostDelete(host.id);
         await reload();
@@ -396,9 +547,9 @@ export function App() {
   const askDeleteCategory = (category: Category) =>
     setDialog({
       kind: "confirm",
-      title: "Eliminar categoría",
-      message: `¿Eliminar la categoría «${category.name}»? Sus hosts y subcategorías pasarán al nivel superior.`,
-      confirmLabel: "Eliminar",
+      title: t("app.deleteCategory.title"),
+      message: t("app.deleteCategory.message", { name: category.name }),
+      confirmLabel: t("common.delete"),
       run: async () => {
         await backend.categoryDelete(category.id);
         await reload();
@@ -420,19 +571,20 @@ export function App() {
         <h1>SSHPro</h1>
         {loadError ? (
           <>
-            <p className="splash__error">No se pudo contactar con el núcleo: {loadError}</p>
+            <p className="splash__error">{t("app.coreError", { error: loadError })}</p>
             <button className="btn" onClick={() => void reload()}>
-              Reintentar
+              {t("common.retry")}
             </button>
           </>
         ) : (
-          <p>Cargando…</p>
+          <p>{t("common.loading")}</p>
         )}
       </main>
     );
   }
 
   const readonly = team?.role === "readonly";
+  const writableTeams: Team[] = vault.teams.filter((other) => other.role !== "readonly");
   const hostActions = {
     onOpenHost: openHost,
     onOpenSftp: openSftp,
@@ -440,6 +592,9 @@ export function App() {
       ? undefined
       : (host: Host) => setDialog({ kind: "host", host, categoryId: host.category_id }),
     onDeleteHost: readonly ? undefined : askDeleteHost,
+    onDuplicateHost: readonly ? undefined : duplicateHost,
+    onPublishHost: readonly ? undefined : (host: Host) => setDialog({ kind: "publish", host }),
+    publishTeams: writableTeams,
     onOpenHostInSplit: activeKey !== null ? openHostInSplit : undefined,
   };
   const newHost = (categoryId: Id | null) => setDialog({ kind: "host", host: null, categoryId });
@@ -448,13 +603,28 @@ export function App() {
   const signedIn = account?.signed_in ?? false;
   const teamDialog = dialog?.kind === "team" ? dialog : null;
   const managedTeam = teamDialog?.teamId
-    ? (vault.teams.find((t) => t.id === teamDialog.teamId) ?? null)
+    ? (vault.teams.find((other) => other.id === teamDialog.teamId) ?? null)
     : team;
   /** Cierra el diálogo de team; si se abrió desde administración, vuelve allí. */
   const closeTeamDialog = () =>
     setDialog(teamDialog?.fromAdmin ? { kind: "admin", tab: "teams" } : null);
 
-  const footer = info ? `SSHPro ${info.version} · núcleo ${info.core_version}` : "SSHPro";
+  // Reiniciar corta las sesiones abiertas (terminales y SFTP): se avisa antes de instalar.
+  const openSessions = tabs.reduce((sum, tab) => sum + tab.panes.length, 0);
+  const installUpdate = () => {
+    if (openSessions === 0) return updater.start();
+    setDialog({
+      kind: "confirm",
+      title: t("update.install"),
+      message: t("update.confirm.message", { count: openSessions }),
+      confirmLabel: t("update.install"),
+      run: async () => updater.start(),
+    });
+  };
+
+  const footer = info
+    ? t("app.footer", { version: info.version, core: info.core_version })
+    : "SSHPro";
 
   return (
     <div className="app">
@@ -470,6 +640,10 @@ export function App() {
         onOpenAccount={() => setDialog({ kind: "account" })}
         onOpenAdmin={() => setDialog({ kind: "admin", tab: "users" })}
         footer={footer}
+        version={info?.version ?? null}
+        updateVersion={updater.info?.version ?? null}
+        updateCheck={updater.manual}
+        onCheckUpdate={updater.check}
         {...hostActions}
         onNewHost={newHost}
         onNewCategory={(parentId) => setDialog({ kind: "category", category: null, parentId })}
@@ -479,17 +653,19 @@ export function App() {
         onDeleteCategory={askDeleteCategory}
         keyCount={view.keys.length}
         onOpenKeys={() => setDialog({ kind: "keys" })}
+        onOpenBackup={() => setDialog({ kind: "backup" })}
+        onMoveHost={moveHost}
       />
 
       <main className="main">
-        <div className="tabbar" role="tablist" aria-label="Sesiones">
+        <div ref={tabbarRef} className="tabbar" role="tablist" aria-label={t("app.sessions")}>
           <button
             role="tab"
             aria-selected={activeKey === null}
             className={`tab tab--home${activeKey === null ? " is-active" : ""}`}
             onClick={() => setActiveKey(null)}
           >
-            <IconGrid /> Hosts
+            <IconGrid /> {t("common.hosts")}
           </button>
           {tabs.map((tab) => {
             const state = tabState(tab);
@@ -500,7 +676,16 @@ export function App() {
             return (
               <div
                 key={tab.key}
-                className={`tab${activeKey === tab.key ? " is-active" : ""}`}
+                data-tab-key={tab.key}
+                className={`tab${activeKey === tab.key ? " is-active" : ""}${
+                  dragging?.kind === "tab" && dragging.key === tab.key ? " is-dragging" : ""
+                }`}
+                onPointerDown={(e) => {
+                  if ((e.target as HTMLElement).closest(".tab__close")) return;
+                  const label = count > 1 ? `${title} · ${t("app.panes", { count })}` : title;
+                  dock.start(e, { kind: "tab", key: tab.key }, label);
+                }}
+                onContextMenu={(e) => openTabMenu(e, tab)}
                 onAuxClick={(e) => {
                   if (e.button === 1) closeTab(tab.key);
                 }}
@@ -509,7 +694,7 @@ export function App() {
                   role="tab"
                   aria-selected={activeKey === tab.key}
                   className="tab__select"
-                  title={`${title}${sftp ? " (SFTP)" : ""} — ${STATE_LABEL[state]}${count > 1 ? ` · ${count} paneles` : ""}`}
+                  title={`${title}${sftp ? " (SFTP)" : ""} — ${t(STATE_LABEL[state])}${count > 1 ? ` · ${t("app.panes", { count })}` : ""}`}
                   onClick={() => setActiveKey(tab.key)}
                 >
                   <span className={`dot dot--${state}`} aria-hidden="true" />
@@ -521,16 +706,16 @@ export function App() {
                   )}
                   <span className="tab__title">{title}</span>
                   {count > 1 && (
-                    <span className="tab__count" aria-label={`${count} paneles`}>
+                    <span className="tab__count" aria-label={t("app.panes", { count })}>
                       {count}
                     </span>
                   )}
-                  <span className="sr-only"> ({STATE_LABEL[state]})</span>
+                  <span className="sr-only"> ({t(STATE_LABEL[state])})</span>
                 </button>
                 <button
                   className="icon-btn tab__close"
-                  aria-label={`Cerrar ${title}`}
-                  title={count > 1 ? "Cerrar pestaña y sus paneles" : "Cerrar sesión"}
+                  aria-label={t("app.closeTab", { title })}
+                  title={count > 1 ? t("app.closeTabPanes") : t("app.closeSession")}
                   onClick={() => closeTab(tab.key)}
                 >
                   <IconClose size={12} />
@@ -538,7 +723,24 @@ export function App() {
               </div>
             );
           })}
+          <button
+            className="icon-btn tab-new"
+            title={t("app.newTabHint", { shortcut: SHORTCUT_LABEL.newTab })}
+            aria-label={t("app.newTab")}
+            onClick={() => setDialog({ kind: "picker" })}
+          >
+            <IconPlus />
+          </button>
         </div>
+
+        {updater.visible && updater.info && (
+          <UpdateBanner
+            info={updater.info}
+            install={updater.install}
+            onInstall={installUpdate}
+            onLater={updater.dismiss}
+          />
+        )}
 
         <div className="main__body">
           <HomeView
@@ -547,28 +749,23 @@ export function App() {
             teamName={teamName}
             {...hostActions}
             onNewHost={readonly ? undefined : newHost}
+            sort={sort}
+            onSortChange={changeSort}
           />
-          {tabs.map((tab) => (
-            <SplitView
-              key={tab.key}
-              layout={tab.layout}
-              panes={tab.panes}
-              focused={tab.focused}
-              visible={activeKey === tab.key}
-              onFocusPane={(pane) => focusPane(tab.key, pane)}
-              onSplitPane={(pane, dir) => splitPane(tab.key, pane, dir)}
-              onClosePane={(pane) => closePane(tab.key, pane)}
-              onOpenSftp={(pane, label) => openSftpBeside(tab.key, pane, label)}
-              onRatio={(splitId, ratio) =>
-                updateTab(tab.key, (t) => {
-                  const layout = setRatio(t.layout, splitId, ratio);
-                  return layout === t.layout ? t : { ...t, layout };
-                })
-              }
-              onPaneState={(pane, state) => setPaneState(tab.key, pane, state)}
-              onConnected={() => void reload()}
-            />
-          ))}
+          <SplitView
+            tabs={tabs}
+            activeKey={activeKey}
+            rootRef={stageRef}
+            onFocusPane={focusPane}
+            onSplitPane={splitPane}
+            onClosePane={closePane}
+            onOpenSftp={openSftpBeside}
+            onRatio={setSplitRatio}
+            onPaneState={setPaneState}
+            onConnected={() => void reload()}
+            onHeadPointerDown={(e, pane) => dock.start(e, { kind: "pane", id: pane.id }, pane.title)}
+            onHeadMenu={openPaneMenu}
+          />
         </div>
       </main>
 
@@ -610,6 +807,33 @@ export function App() {
           teamName={teamName}
           readonly={readonly}
           onChanged={reload}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === "backup" && (
+        <BackupDialog teams={vault.teams} onImported={reload} onClose={() => setDialog(null)} />
+      )}
+      {dialog?.kind === "publish" && (
+        <PublishDialog
+          host={dialog.host}
+          teams={writableTeams.filter((t) => t.id !== dialog.host.team_id)}
+          onPublished={(copy, target) => {
+            upsertHost(copy);
+            setDialog(null);
+            setOkNotice(t("app.published", { name: copy.name, team: target.name }));
+            void reload(); // la clave copiada
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === "picker" && (
+        <HostPicker
+          vault={vault}
+          sort={sort}
+          onPick={(host) => {
+            setDialog(null);
+            openHost(host, null);
+          }}
           onClose={() => setDialog(null)}
         />
       )}
@@ -677,10 +901,21 @@ export function App() {
         />
       )}
 
+      <DockOverlay drag={dock} />
+      {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
+
+      {okNotice && !notice && (
+        <div className="toast toast--info" role="status">
+          <span>{okNotice}</span>
+          <button className="icon-btn" aria-label={t("common.closeNotice")} onClick={() => setOkNotice(null)}>
+            <IconClose size={12} />
+          </button>
+        </div>
+      )}
       {notice && (
         <div className="toast" role="alert">
           <span>{notice}</span>
-          <button className="icon-btn" aria-label="Cerrar aviso" onClick={() => setNotice(null)}>
+          <button className="icon-btn" aria-label={t("common.closeNotice")} onClick={() => setNotice(null)}>
             <IconClose size={12} />
           </button>
         </div>

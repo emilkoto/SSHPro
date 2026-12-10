@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Stand-in for makensis used by scripts/build-windows.sh: runs the Linux
+# makensis in a container, with the repository and Tauri's plugin cache
+# mounted at the same paths the generated installer script refers to.
+set -euo pipefail
+
+: "${SSHPRO_ROOT:?run scripts/build-windows.sh instead}"
+cache="$HOME/Library/Caches/tauri"
+
+exec docker run --rm \
+  -v "$SSHPRO_ROOT:$SSHPRO_ROOT" \
+  -v "$cache:$cache:ro" \
+  -w "$PWD" \
+  sshpro-makensis "$@"

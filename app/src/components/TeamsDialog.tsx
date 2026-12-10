@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { backend, errorMessage, type Team } from "../ipc";
 import { teamSubtitle } from "../account";
+import { t, tRich } from "../i18n";
 import { IconUsers } from "../icons";
 import { Modal } from "./Modal";
 import { TeamMembers } from "./TeamMembers";
@@ -17,7 +18,7 @@ function NeedsAccount({ children, onOpenAccount }: { children: ReactNode; onOpen
     <div className="alert teams__needs-account">
       <p>{children}</p>
       <button type="button" className="btn btn--sm btn--primary" onClick={onOpenAccount} data-autofocus>
-        Abrir cuenta…
+        {t("teams.openAccount")}
       </button>
     </div>
   );
@@ -34,7 +35,7 @@ export function TeamCreateDialog({ signedIn, onOpenAccount, onCreated, onClose }
     e.preventDefault();
     if (saving) return;
     if (!name.trim()) {
-      setError("El nombre es obligatorio.");
+      setError(t("teams.nameRequired"));
       return;
     }
     setSaving(true);
@@ -48,18 +49,18 @@ export function TeamCreateDialog({ signedIn, onOpenAccount, onCreated, onClose }
 
   return (
     <Modal
-      title="Nuevo team"
+      title={t("teams.new")}
       icon={<IconUsers size={20} />}
       onClose={onClose}
       width={420}
       footer={
         <>
           <button type="button" className="btn" onClick={onClose}>
-            {signedIn ? "Cancelar" : "Cerrar"}
+            {signedIn ? t("common.cancel") : t("common.close")}
           </button>
           {signedIn && (
             <button type="submit" form="team-form" className="btn btn--primary" disabled={saving}>
-              {saving ? "Creando…" : "Crear team"}
+              {saving ? t("teams.creating") : t("teams.create")}
             </button>
           )}
         </>
@@ -68,10 +69,10 @@ export function TeamCreateDialog({ signedIn, onOpenAccount, onCreated, onClose }
       {signedIn ? (
         <form id="team-form" className="form" onSubmit={submit} noValidate>
           <p className="modal__text">
-            Un team comparte sus hosts, categorías y claves con los miembros que añadas.
+            {t("teams.createIntro")}
           </p>
           <label className="field">
-            <span className="field__label">Nombre</span>
+            <span className="field__label">{t("common.name")}</span>
             <input
               value={name}
               onChange={(e) => {
@@ -79,7 +80,7 @@ export function TeamCreateDialog({ signedIn, onOpenAccount, onCreated, onClose }
                 setError(null);
               }}
               aria-invalid={Boolean(error)}
-              placeholder="Infraestructura"
+              placeholder={t("teams.namePlaceholder")}
               autoComplete="off"
               disabled={saving}
             />
@@ -92,8 +93,7 @@ export function TeamCreateDialog({ signedIn, onOpenAccount, onCreated, onClose }
         </form>
       ) : (
         <NeedsAccount onOpenAccount={onOpenAccount}>
-          Para crear un team hace falta una cuenta: los teams viven en el servidor y se comparten
-          con otras personas. Ahora mismo todo se guarda solo en este equipo.
+          {t("teams.createNeedsAccount")}
         </NeedsAccount>
       )}
     </Modal>
@@ -143,7 +143,7 @@ export function TeamManageDialog({
     if (saving) return;
     const next = name.trim();
     if (!next) {
-      setError("El nombre es obligatorio.");
+      setError(t("teams.nameRequired"));
       return;
     }
     if (next === team.name) return;
@@ -160,7 +160,7 @@ export function TeamManageDialog({
 
   return (
     <Modal
-      title={`Team ${team.name}`}
+      title={t("teams.manageTitle", { name: team.name })}
       icon={<IconUsers size={20} />}
       onClose={() => {
         if (deleting !== "busy") onClose();
@@ -168,22 +168,22 @@ export function TeamManageDialog({
       width={640}
       footer={
         <button type="button" className="btn" onClick={onClose} disabled={deleting === "busy"}>
-          Cerrar
+          {t("common.close")}
         </button>
       }
     >
       <div className="account">
         <p className="modal__text">
           {team.personal
-            ? "Tu team personal: solo tú ves lo que guardas en él. No se puede renombrar ni compartir."
-            : `Tu rol en este team: ${teamSubtitle(team)}.`}
-          {team.role === "readonly" && " Puedes conectarte a sus hosts, pero no modificarlos."}
+            ? t("teams.personalInfo")
+            : t("teams.yourRole", { role: teamSubtitle(team) })}
+          {team.role === "readonly" && ` ${t("teams.readonlyInfo")}`}
         </p>
 
         {canRename && (
           <form className="form" onSubmit={rename} noValidate>
             <label className="field">
-              <span className="field__label">Nombre</span>
+              <span className="field__label">{t("common.name")}</span>
               <span className="account__inline">
                 <input
                   value={name}
@@ -200,7 +200,7 @@ export function TeamManageDialog({
                   className="btn"
                   disabled={saving || !name.trim() || name.trim() === team.name}
                 >
-                  {saving ? "Guardando…" : "Renombrar"}
+                  {saving ? t("common.saving") : t("common.rename")}
                 </button>
               </span>
               {error && (
@@ -216,37 +216,35 @@ export function TeamManageDialog({
           <TeamMembers team={team} ownEmail={ownEmail} />
         ) : (
           <NeedsAccount onOpenAccount={onOpenAccount}>
-            Sin cuenta, este team vive solo en este equipo. Inicia sesión para sincronizarlo y
-            para crear teams compartidos.
+            {t("teams.manageNeedsAccount")}
           </NeedsAccount>
         )}
 
         {canRename && (
           <section className="account__section">
-            <h3>Eliminar team</h3>
+            <h3>{t("teams.deleteHeading")}</h3>
             {deleting === "closed" ? (
               <div className="account__sync">
                 <span className="muted">
-                  Borra el team con todos sus hosts, categorías y claves, para todos sus miembros.
+                  {t("teams.deleteHint")}
                 </span>
                 <button
                   type="button"
                   className="btn btn--sm btn--danger-outline"
                   onClick={() => setDeleting("confirm")}
                 >
-                  Eliminar team…
+                  {t("teams.deleteButton")}
                 </button>
               </div>
             ) : (
               <form className="form alert alert--danger" onSubmit={remove} noValidate>
                 <p>
-                  <strong>Esto no se puede deshacer.</strong> Se eliminan el team «{team.name}» y
-                  todos sus hosts, categorías y claves, en el servidor y en los equipos de todos
-                  sus miembros.
+                  <strong>{t("teams.cannotUndo")}</strong>{" "}
+                  {t("teams.deleteWarning", { name: team.name })}
                 </p>
                 <label className="field">
                   <span className="field__label">
-                    Para confirmar, escribe el nombre del team: <strong>{team.name}</strong>
+                    {tRich("teams.confirmName", { name: <strong>{team.name}</strong> })}
                   </span>
                   <input
                     value={typed}
@@ -277,14 +275,14 @@ export function TeamManageDialog({
                       setDeleteError(null);
                     }}
                   >
-                    Cancelar
+                    {t("common.cancel")}
                   </button>
                   <button
                     type="submit"
                     className="btn btn--sm btn--danger"
                     disabled={deleting === "busy" || typed.trim() !== team.name}
                   >
-                    {deleting === "busy" ? "Eliminando team…" : "Eliminar el team para siempre"}
+                    {deleting === "busy" ? t("teams.deleting") : t("teams.deleteForever")}
                   </button>
                 </div>
               </form>

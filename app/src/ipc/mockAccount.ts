@@ -11,6 +11,7 @@
 //   · una contraseña que empiece por "incorrecta" falla, y el código de arranque "caducado" también;
 //   · un servidor cuya URL contenga "inalcanzable" no responde;
 //   · en la consola: __sshproMock.setOffline(true|false) y __sshproMock.remoteChange().
+import { t } from "../i18n";
 import type { Backend } from "./backend";
 import { clone, fakeFingerprint, randomCode, sleep, uuid } from "./mockUtil";
 import type {
@@ -66,7 +67,6 @@ const LOCAL_SYNC: SyncStatus = {
 };
 
 const ROLES: Role[] = ["admin", "member", "readonly"];
-const MUST_CHANGE = "Elige tu contraseña para empezar a sincronizar";
 
 /** Usuario en el «servidor». `password` null = vale cualquiera (usuarios de ejemplo). */
 type ServerUser = Omit<AdminUser, "team_ids"> & {
@@ -152,7 +152,7 @@ export function createMockAccount(store: MockStore) {
     users.find((u) => u.email === email.trim().toLowerCase());
   function findUser(id: Id): ServerUser {
     const user = users.find((u) => u.user_id === id);
-    if (!user) throw "Usuario no encontrado";
+    if (!user) throw t("mock.userNotFound");
     return user;
   }
   const member = (user: ServerUser, role: Role, addedAt = new Date().toISOString()): Member => ({
@@ -198,50 +198,50 @@ export function createMockAccount(store: MockStore) {
   }
 
   function requireSession() {
-    if (!account.signed_in) throw "Hace falta iniciar sesión";
-    if (account.must_change_password) throw "Antes tienes que elegir tu contraseña";
+    if (!account.signed_in) throw t("mock.signInRequired");
+    if (account.must_change_password) throw t("mock.choosePasswordFirst");
   }
   function requireNetwork(): string {
-    if (account.servers.length === 0) throw "Configura al menos un servidor";
+    if (account.servers.length === 0) throw t("mock.serverRequired");
     const server = reachable();
-    if (!server) throw "Ningún servidor responde";
+    if (!server) throw t("mock.noServerResponds");
     return server;
   }
   function requireServerAdmin() {
     requireSession();
     requireNetwork();
-    if (!account.is_server_admin) throw "Solo un administrador del servidor puede gestionar usuarios";
+    if (!account.is_server_admin) throw t("mock.serverAdminOnlyUsers");
   }
   function findTeam(id: Id): Team {
     const team = store.teams.find((t) => t.id === id);
-    if (!team) throw "Team no encontrado";
+    if (!team) throw t("mock.teamNotFound");
     return team;
   }
   function requireTeamAdmin(team: Team) {
-    if (team.role !== "admin") throw "Solo un administrador del team puede hacer esto";
+    if (team.role !== "admin") throw t("mock.teamAdminOnly");
   }
   function sharedTeamAdmin(id: Id): Team {
     requireSession();
     requireNetwork();
     const team = findTeam(id);
-    if (team.personal) throw "No se puede hacer con el team personal";
+    if (team.personal) throw t("mock.notPersonalTeam");
     requireTeamAdmin(team);
     return team;
   }
   function checkPassword(password: string) {
-    if (password.length < 10) throw "La contraseña debe tener al menos 10 caracteres";
+    if (password.length < 10) throw t("mock.passwordTooShort");
   }
   function checkCredentials(email: string, password: string) {
-    if (!EMAIL.test(email)) throw "El correo no es válido";
+    if (!EMAIL.test(email)) throw t("mock.emailInvalid");
     checkPassword(password);
   }
   function checkGrants(grants: TeamGrant[]) {
     for (const g of grants) {
       const team = store.teams.find((t) => t.id === g.team_id);
       if (!team || team.personal || team.role !== "admin") {
-        throw "Solo puedes asignar teams de los que eres administrador";
+        throw t("mock.grantsOnlyAdminTeams");
       }
-      if (!ROLES.includes(g.role)) throw "Rol no válido";
+      if (!ROLES.includes(g.role)) throw t("mock.roleInvalid");
     }
   }
 
@@ -278,6 +278,7 @@ export function createMockAccount(store: MockStore) {
       fingerprint: fakeFingerprint("infra_ed25519"),
       encrypted: false,
       passphrase_saved: false,
+      public_key: null,
     };
     archive.keys.push(key);
     const edge: Category = { id: uuid(), team_id: infra, name: "Borde", parent_id: null };
@@ -294,6 +295,7 @@ export function createMockAccount(store: MockStore) {
       tags: [],
       notes: "",
       password_saved: false,
+      last_connected: null,
     });
     archive.hosts.push(
       host(infra, edge, "proxy-01", "10.8.1.10", { type: "key", key_id: key.id }),
@@ -348,7 +350,7 @@ export function createMockAccount(store: MockStore) {
     const mine = generation;
     const server = reachable();
     if (!server) {
-      emitSync({ state: "offline", message: "Ningún servidor responde", server: null });
+      emitSync({ state: "offline", message: t("mock.noServerResponds"), server: null });
       return;
     }
     emitSync({ state: "syncing", message: null, server });
@@ -374,7 +376,7 @@ export function createMockAccount(store: MockStore) {
     members.set(store.teams[0].id, [member(user, "admin")]);
     if (user.must_change_password) {
       // Sin sincronización hasta que elija su contraseña.
-      emitSync({ ...LOCAL_SYNC, state: "error", message: MUST_CHANGE, server });
+      emitSync({ ...LOCAL_SYNC, state: "error", message: t("mock.mustChoosePassword"), server });
     } else {
       emitSync({ ...LOCAL_SYNC, state: "syncing", server });
       void cycle();
@@ -387,25 +389,25 @@ export function createMockAccount(store: MockStore) {
     },
     async serversSet(servers) {
       for (const url of servers) {
-        if (!validUrl(url)) throw `URL no válida: ${url}`;
+        if (!validUrl(url)) throw t("mock.urlInvalidWith", { url });
       }
       account = { ...account, servers: [...servers] };
       return clone(account);
     },
     async serverCheck(url) {
       await sleep(500);
-      if (!validUrl(url)) throw "URL no válida";
-      if (offline || url.includes("inalcanzable")) throw "No se pudo conectar: tiempo de espera agotado";
+      if (!validUrl(url)) throw t("mock.urlInvalid");
+      if (offline || url.includes("inalcanzable")) throw t("mock.connectTimeout");
       return { version: "0.3.1" };
     },
     async accountRegister(email, password, inviteToken) {
       await sleep(1200);
-      if (account.signed_in) throw "Ya hay una sesión iniciada";
+      if (account.signed_in) throw t("mock.alreadySignedIn");
       const server = requireNetwork();
       checkCredentials(email, password);
-      if (!inviteToken.trim()) throw "Hace falta el código de arranque del servidor";
-      if (inviteToken.trim() === "caducado") throw "El código de arranque no es válido o ya se ha usado";
-      if (findUserByEmail(email)) throw "Ya existe un usuario con ese correo";
+      if (!inviteToken.trim()) throw t("mock.bootstrapCodeRequired");
+      if (inviteToken.trim() === "caducado") throw t("mock.bootstrapCodeInvalid");
+      if (findUserByEmail(email)) throw t("mock.userExists");
       // Solo sirve para el primer administrador del servidor.
       const user = newUser(email.trim().toLowerCase(), { is_server_admin: true, password });
       signIn(user, server);
@@ -413,23 +415,23 @@ export function createMockAccount(store: MockStore) {
     },
     async accountLogin(email, password) {
       await sleep(1000);
-      if (account.signed_in) throw "Ya hay una sesión iniciada";
+      if (account.signed_in) throw t("mock.alreadySignedIn");
       const server = requireNetwork();
       checkCredentials(email, password);
-      if (password.startsWith("incorrecta")) throw "Correo o contraseña incorrectos";
+      if (password.startsWith("incorrecta")) throw t("mock.wrongCredentials");
       const address = email.trim().toLowerCase();
       const user =
         findUserByEmail(address) ??
         newUser(address, { is_server_admin: address.startsWith("admin") });
-      if (user.password !== null && user.password !== password) throw "Correo o contraseña incorrectos";
-      if (user.disabled) throw "Esta cuenta está desactivada. Habla con el administrador del servidor.";
+      if (user.password !== null && user.password !== password) throw t("mock.wrongCredentials");
+      if (user.disabled) throw t("mock.accountDisabled");
       signIn(user, server);
       return clone(account);
     },
     async accountLogout(force) {
-      if (!account.signed_in) throw "Hace falta iniciar sesión";
+      if (!account.signed_in) throw t("mock.signInRequired");
       if (sync.pending > 0 && !force) {
-        throw "Hay cambios sin sincronizar: se perderían al cerrar sesión";
+        throw t("mock.unsyncedChanges");
       }
       await sleep(300);
       generation++;
@@ -458,15 +460,15 @@ export function createMockAccount(store: MockStore) {
     },
     async accountSetPassword(currentPassword, newPassword) {
       await sleep(1200);
-      if (!account.signed_in) throw "Hace falta iniciar sesión";
+      if (!account.signed_in) throw t("mock.signInRequired");
       const server = requireNetwork();
       const user = users.find((u) => u.user_id === userId);
-      if (!user || !account.must_change_password) throw "No hay ningún cambio de contraseña pendiente";
+      if (!user || !account.must_change_password) throw t("mock.noPasswordChangePending");
       if (user.password !== null && user.password !== currentPassword) {
-        throw "La contraseña temporal no es correcta";
+        throw t("mock.tempPasswordWrong");
       }
       checkPassword(newPassword);
-      if (newPassword === currentPassword) throw "La contraseña nueva debe ser distinta de la temporal";
+      if (newPassword === currentPassword) throw t("mock.newPasswordSame");
       user.password = newPassword;
       user.must_change_password = false;
       regenerateKey(user);
@@ -487,7 +489,7 @@ export function createMockAccount(store: MockStore) {
       requireSession();
       requireNetwork();
       await sleep(800);
-      if (!name.trim()) throw "El nombre no puede estar vacío";
+      if (!name.trim()) throw t("mock.nameEmpty");
       const team: Team = { id: uuid(), name: name.trim(), personal: false, role: "admin" };
       store.teams.push(team);
       serverTeams.set(team.id, team.name);
@@ -499,9 +501,9 @@ export function createMockAccount(store: MockStore) {
       requireSession();
       requireNetwork();
       const team = findTeam(id);
-      if (team.personal) throw "El team personal no se puede renombrar";
+      if (team.personal) throw t("mock.personalTeamNoRename");
       requireTeamAdmin(team);
-      if (!name.trim()) throw "El nombre no puede estar vacío";
+      if (!name.trim()) throw t("mock.nameEmpty");
       await sleep(500);
       team.name = name.trim();
       serverTeams.set(team.id, team.name);
@@ -518,31 +520,31 @@ export function createMockAccount(store: MockStore) {
       requireSession();
       requireNetwork();
       const team = findTeam(teamId);
-      if (team.personal) throw "El team personal no se comparte";
+      if (team.personal) throw t("mock.personalTeamNoShare");
       requireTeamAdmin(team);
       await sleep(900);
       const address = email.trim().toLowerCase();
       const user = findUserByEmail(address);
-      if (!user) throw `No existe ningún usuario con el correo ${address}`;
-      if (roleIn(teamId, user.user_id)) throw "Ese usuario ya es miembro del team";
+      if (!user) throw t("mock.noUserWithEmail", { email: address });
+      if (roleIn(teamId, user.user_id)) throw t("mock.alreadyMember");
       return clone(setMembership(teamId, user, role));
     },
     async teamRemoveMember(teamId, memberId) {
       const team = sharedTeamAdmin(teamId);
-      if (memberId === userId) throw "No puedes quitarte a ti mismo del team";
-      if (!roleIn(team.id, memberId)) throw "Ese usuario no es miembro del team";
+      if (memberId === userId) throw t("mock.cannotRemoveSelf");
+      if (!roleIn(team.id, memberId)) throw t("mock.notMember");
       // Rotar la clave del team y recifrar sus elementos lleva un rato.
       await sleep(2200);
       members.set(team.id, (members.get(team.id) ?? []).filter((m) => m.user_id !== memberId));
     },
     async teamSetRole(teamId, memberId, role) {
       const team = sharedTeamAdmin(teamId);
-      if (!ROLES.includes(role)) throw "Rol no válido";
+      if (!ROLES.includes(role)) throw t("mock.roleInvalid");
       const current = roleIn(team.id, memberId);
-      if (!current) throw "Ese usuario no es miembro del team";
+      if (!current) throw t("mock.notMember");
       const admins = (members.get(team.id) ?? []).filter((m) => m.role === "admin");
       if (current === "admin" && role !== "admin" && admins.length === 1) {
-        throw "El team debe conservar al menos un administrador";
+        throw t("mock.lastAdmin");
       }
       await sleep(500);
       const updated = setMembership(team.id, findUser(memberId), role);
@@ -567,8 +569,8 @@ export function createMockAccount(store: MockStore) {
     async inviteCreate(email) {
       requireSession();
       requireNetwork();
-      if (!account.is_server_admin) throw "Solo el administrador del servidor puede crear invitaciones";
-      if (!EMAIL.test(email)) throw "El correo no es válido";
+      if (!account.is_server_admin) throw t("mock.serverAdminOnlyInvites");
+      if (!EMAIL.test(email)) throw t("mock.emailInvalid");
       await sleep(600);
       return {
         token: `inv_${randomCode(4, 5)}`,
@@ -586,7 +588,7 @@ export function createMockAccount(store: MockStore) {
       await sleep(1100);
       const address = email.trim().toLowerCase();
       checkCredentials(address, password);
-      if (findUserByEmail(address)) throw "Ya existe un usuario con ese correo";
+      if (findUserByEmail(address)) throw t("mock.userExists");
       checkGrants(teams);
       const user = newUser(address, {
         is_server_admin: isServerAdmin,
@@ -601,7 +603,7 @@ export function createMockAccount(store: MockStore) {
       requireServerAdmin();
       await sleep(500);
       const user = findUser(id);
-      if (user.user_id === userId) throw "No puedes cambiar tu propia cuenta desde aquí";
+      if (user.user_id === userId) throw t("mock.cannotChangeOwnAccount");
       if (disabled !== null) user.disabled = disabled;
       if (isServerAdmin !== null) user.is_server_admin = isServerAdmin;
       return toAdminUser(user);
@@ -610,7 +612,7 @@ export function createMockAccount(store: MockStore) {
       requireServerAdmin();
       await sleep(1400);
       const user = findUser(id);
-      if (user.user_id === userId) throw "No puedes restablecer tu propia cuenta";
+      if (user.user_id === userId) throw t("mock.cannotResetOwnAccount");
       checkPassword(password);
       checkGrants(teams);
       // Pierde su team personal y sale de todos los teams salvo los indicados.
@@ -660,6 +662,7 @@ export function createMockAccount(store: MockStore) {
             tags: ["remoto"],
             notes: "Añadido por la sincronización simulada.",
             password_saved: false,
+            last_connected: null,
           });
           emitVault();
         },
@@ -669,6 +672,8 @@ export function createMockAccount(store: MockStore) {
 
   return {
     commands,
+    /** Evento global `vault_changed`. */
+    emitVault,
     /** Team de un elemento nuevo: el indicado o el personal. */
     resolveTeam(teamId: Id | null | undefined): Id {
       return teamId ? findTeam(teamId).id : store.teams[0].id;
@@ -676,7 +681,7 @@ export function createMockAccount(store: MockStore) {
     /** Toda escritura en un team de solo lectura falla. */
     assertWritable(teamId: Id) {
       if (findTeam(teamId).role === "readonly") {
-        throw "Este team es de solo lectura: no puedes modificarlo";
+        throw t("mock.teamReadonly");
       }
     },
     /** Anota un cambio local y programa un ciclo de sincronización. */

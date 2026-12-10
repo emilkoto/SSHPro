@@ -3,23 +3,28 @@
 //! Keep this layer thin; the contract is `docs/ipc.md`. Commands must never
 //! return stored secrets to the webview.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
+use sshpro_core::i18n::{self, tr, Language};
+use sshpro_core::keys::KeyAlgorithm;
+use sshpro_core::local::LocalListing;
 use sshpro_core::model::{
-    AccountState, AdminUser, Category, CategoryInput, Host, HostInput, Member, Role, SshKey,
-    SyncStatus, Team, TeamGrant, Vault,
+    AccountState, AdminUser, Category, CategoryInput, Host, HostInput, ImportSummary, Member, Role,
+    SshKey, SyncStatus, Team, TeamGrant, Vault,
 };
 use sshpro_core::remote::Invite;
 use sshpro_core::secrets::{KeychainStore, Secret, SecretStore};
-use sshpro_core::session::{OpenRequest, SessionEvent, SessionManager};
+use sshpro_core::session::{OpenRequest, SessionEvent, SessionManager, Stage};
 use sshpro_core::sftp::{Listing, TextFile};
 use sshpro_core::store::Store;
 use sshpro_core::sync::{SyncEngine, SyncEvent};
-use sshpro_core::CoreError;
+use sshpro_core::{transfer, trf, CoreError};
 use tauri::ipc::Channel;
+use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use tauri_plugin_updater::{Update, UpdaterExt};
 use uuid::Uuid;
 
 struct AppState {
@@ -27,6 +32,8 @@ struct AppState {
     secrets: Arc<dyn SecretStore>,
     sessions: SessionManager,
     sync: Arc<SyncEngine>,
+    /// The update found by the last check, ready to install.
+    update: Mutex<Option<Update>>,
 }
 
 /// Errors cross the IPC boundary as their user-facing message.
@@ -82,7 +89,10 @@ async fn key_import(
     state: State<'_, AppState>,
     team_id: Option<Uuid>,
 ) -> CommandResult<Option<SshKey>> {
-    let mut dialog = app.dialog().file().set_title("Elige la clave privada SSH");
+    let mut dialog = app.dialog().file().set_title(tr(
+        "Elige la clave privada SSH",
+        "Choose the SSH private key",
+    ));
     if let Ok(home) = app.path().home_dir() {
         let ssh_dir = home.join(".ssh");
         if ssh_dir.is_dir() {
@@ -93,28 +103,98 @@ async fn key_import(
     let Some(picked) = dialog.blocking_pick_file() else {
         return Ok(None);
     };
-    let path = picked
-        .into_path()
-        .map_err(|e| format!("No se pudo abrir el archivo: {e}"))?;
+    let path = picked.into_path().map_err(|e| {
+        trf!(
+            "No se pudo abrir el archivo: {e}",
+            "Could not open the file: {e}"
+        )
+    })?;
 
     let size = std::fs::metadata(&path)
-        .map_err(|e| format!("No se pudo leer el archivo: {e}"))?
+        .map_err(|e| {
+            trf!(
+                "No se pudo leer el archivo: {e}",
+                "Could not read the file: {e}"
+            )
+        })?
         .len();
     if size > sshpro_core::keys::MAX_KEY_BYTES as u64 {
-        return Err("El archivo es demasiado grande para ser una clave privada".into());
+        return Err(tr(
+            "El archivo es demasiado grande para ser una clave privada",
+            "The file is too large to be a private key",
+        )
+        .into());
     }
-    let content = std::fs::read_to_string(&path)
-        .map_err(|_| "El archivo no es una clave privada SSH válida".to_string())?;
+    let content = std::fs::read_to_string(&path).map_err(|_| {
+        tr(
+            "El archivo no es una clave privada SSH válida",
+            "The file is not a valid SSH private key",
+        )
+        .to_string()
+    })?;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
 
+    // `id_ed25519.pub` next to `id_ed25519`: keep it too. A stray file that
+    // is not this key's public half is ignored rather than blocking the import.
+    let mut sibling = path.clone().into_os_string();
+    sibling.push(".pub");
+    let public = std::fs::metadata(&sibling)
+        .ok()
+        .filter(|meta| meta.len() <= sshpro_core::keys::MAX_KEY_BYTES as u64)
+        .and_then(|_| std::fs::read_to_string(&sibling).ok());
+
+    let store = &state.store;
+    match store.add_key(team_id, &name, &content, public.as_deref()) {
+        Err(_) if public.is_some() => store.add_key(team_id, &name, &content, None),
+        other => other,
+    }
+    .map(Some)
+    .map_err(message)
+}
+
+/// A key pasted as text.
+#[tauri::command(rename_all = "snake_case")]
+fn key_add(
+    state: State<'_, AppState>,
+    team_id: Option<Uuid>,
+    name: String,
+    private_key: String,
+    public_key: Option<String>,
+) -> CommandResult<SshKey> {
     state
         .store
-        .import_key(team_id, &name, &content)
-        .map(Some)
+        .add_key(team_id, &name, &private_key, public_key.as_deref())
         .map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn key_generate(
+    state: State<'_, AppState>,
+    team_id: Option<Uuid>,
+    name: String,
+    algorithm: KeyAlgorithm,
+    passphrase: Option<String>,
+) -> CommandResult<SshKey> {
+    let store = state.store.clone();
+    // RSA takes seconds: keep it off the async workers.
+    tauri::async_runtime::spawn_blocking(move || {
+        store.generate_key(team_id, &name, algorithm, passphrase.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn key_set_public(
+    state: State<'_, AppState>,
+    id: Uuid,
+    public_key: String,
+) -> CommandResult<SshKey> {
+    state.store.set_key_public(id, &public_key).map_err(message)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -136,12 +216,347 @@ fn key_forget_passphrase(state: State<'_, AppState>, id: Uuid) -> CommandResult<
 
 #[tauri::command(rename_all = "snake_case")]
 fn key_delete(state: State<'_, AppState>, id: Uuid) -> CommandResult<()> {
-    // The store refuses while a host uses the key, so check that first.
     state.store.delete_key(id).map_err(message)?;
     state
         .secrets
         .delete(Secret::KeyPassphrase(id))
         .map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn host_set_category(
+    state: State<'_, AppState>,
+    id: Uuid,
+    category_id: Option<Uuid>,
+) -> CommandResult<Host> {
+    state
+        .store
+        .set_host_category(id, category_id)
+        .map_err(message)
+}
+
+/// Gives a copy of a host the password remembered for the original, which
+/// lives in this computer's keychain and not in the vault.
+fn copy_saved_password(state: &AppState, from: &Host, to: Host) -> CommandResult<Host> {
+    if !from.password_saved {
+        return Ok(to);
+    }
+    match state.secrets.get(Secret::Host(from.id)) {
+        Ok(Some(secret)) => {
+            state
+                .secrets
+                .set(Secret::Host(to.id), &secret)
+                .map_err(message)?;
+            state.store.set_password_saved(to.id, true).map_err(message)
+        }
+        // The copy still works; it will just ask for the password.
+        _ => Ok(to),
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn host_duplicate(state: State<'_, AppState>, id: Uuid, name: String) -> CommandResult<Host> {
+    let original = state.store.host(id).map_err(message)?;
+    let copy = state.store.duplicate_host(id, &name).map_err(message)?;
+    copy_saved_password(&state, &original, copy)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn host_publish(state: State<'_, AppState>, id: Uuid, team_id: Uuid) -> CommandResult<Host> {
+    let original = state.store.host(id).map_err(message)?;
+    let copy = state.store.publish_host(id, team_id).map_err(message)?;
+    copy_saved_password(&state, &original, copy)
+}
+
+/// Writes the chosen teams to a password-protected file the user picks.
+#[tauri::command(rename_all = "snake_case")]
+async fn export_vault(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    team_id: Option<Uuid>,
+    password: String,
+) -> CommandResult<Option<String>> {
+    let bundle = state.store.export_bundle(team_id).map_err(message)?;
+    // Check the password before bothering the user with a dialog.
+    if password.chars().count() < transfer::MIN_PASSWORD_CHARS {
+        return Err(message(CoreError::Invalid(trf!(
+            "La contraseña de la exportación debe tener al menos {} caracteres",
+            "The export password must be at least {} characters long",
+            transfer::MIN_PASSWORD_CHARS
+        ))));
+    }
+
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title(tr("Guardar la exportación", "Save the export"))
+        .set_file_name(format!("SSHPro.{}", transfer::FILE_EXTENSION))
+        .add_filter("SSHPro", &[transfer::FILE_EXTENSION]);
+    if let Ok(documents) = app.path().document_dir() {
+        dialog = dialog.set_directory(documents);
+    }
+    let Some(picked) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|e| {
+        format!(
+            "{}: {e}",
+            tr("No se pudo usar ese archivo", "Cannot use that file")
+        )
+    })?;
+
+    let created_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    // Argon2id is slow by design.
+    let text = tauri::async_runtime::spawn_blocking(move || {
+        transfer::encode(&bundle, &password, created_at)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(message)?;
+
+    write_private(&path, text.as_bytes()).map_err(|e| {
+        format!(
+            "{}: {e}",
+            tr("No se pudo guardar el archivo", "Could not save the file")
+        )
+    })?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// Creates the file readable by its owner only, where the system allows it.
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn import_pick(app: AppHandle) -> CommandResult<Option<String>> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title(tr(
+            "Elige el archivo de exportación",
+            "Choose the export file",
+        ))
+        .add_filter("SSHPro", &[transfer::FILE_EXTENSION, "json"])
+        .blocking_pick_file();
+    Ok(picked
+        .and_then(|file| file.into_path().ok())
+        .map(|path| path.to_string_lossy().into_owned()))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn import_vault(
+    state: State<'_, AppState>,
+    path: String,
+    team_id: Option<Uuid>,
+    password: String,
+) -> CommandResult<ImportSummary> {
+    let unreadable = |e: std::io::Error| {
+        format!(
+            "{}: {e}",
+            tr("No se pudo leer el archivo", "Could not read the file")
+        )
+    };
+    let size = std::fs::metadata(&path).map_err(unreadable)?.len();
+    if size > transfer::MAX_FILE_BYTES {
+        return Err(message(CoreError::Invalid(
+            tr(
+                "El archivo no es una exportación de SSHPro",
+                "The file is not an SSHPro export",
+            )
+            .into(),
+        )));
+    }
+    let text = std::fs::read_to_string(&path).map_err(unreadable)?;
+    let bundle = tauri::async_runtime::spawn_blocking(move || transfer::decode(&text, &password))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(message)?;
+    state.store.import_bundle(team_id, bundle).map_err(message)
+}
+
+// ----- local files and updates -------------------------------------------
+
+#[tauri::command(rename_all = "snake_case")]
+fn local_home(app: AppHandle) -> CommandResult<String> {
+    app.path()
+        .home_dir()
+        .map(|home| home.to_string_lossy().into_owned())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn local_roots() -> Vec<String> {
+    sshpro_core::local::roots()
+}
+
+// Async: a slow disk or network share must not freeze the window.
+#[tauri::command(rename_all = "snake_case")]
+async fn local_list(path: String) -> CommandResult<LocalListing> {
+    tauri::async_runtime::spawn_blocking(move || sshpro_core::local::list(&path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(message)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn sftp_download_to(
+    state: State<'_, AppState>,
+    session_id: Uuid,
+    remote_paths: Vec<String>,
+    local_dir: String,
+) -> CommandResult<Vec<Uuid>> {
+    let sftp = state.sessions.sftp(session_id).map_err(message)?;
+    let folder = std::path::PathBuf::from(local_dir);
+    if !folder.is_dir() {
+        return Err(tr(
+            "La carpeta de destino no existe",
+            "The destination folder does not exist",
+        )
+        .into());
+    }
+    Ok(sftp.download(remote_paths, &folder))
+}
+
+#[derive(Serialize)]
+struct UpdateInfo {
+    version: String,
+    current_version: String,
+    notes: Option<String>,
+    date: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum UpdateEvent {
+    Progress { downloaded: u64, total: Option<u64> },
+    Installing,
+}
+
+/// Asks the configured backend whether a newer version exists. The answer
+/// is not trusted: what gets installed must carry a valid signature for the
+/// public key built into the app (`plugins.updater` in `tauri.conf.json`).
+#[tauri::command(rename_all = "snake_case")]
+async fn update_check(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CommandResult<Option<UpdateInfo>> {
+    // A development build is not an installed app: there is nothing to replace.
+    if tauri::is_dev() {
+        return Ok(None);
+    }
+    // The server in use first, then the alternatives.
+    let mut servers: Vec<String> = state.store.last_server().into_iter().collect();
+    for server in state.store.servers() {
+        if !servers.contains(&server) {
+            servers.push(server);
+        }
+    }
+    let endpoints: Vec<_> = servers
+        .iter()
+        .filter_map(|server| {
+            format!(
+                "{server}/v1/updates/{{{{target}}}}/{{{{arch}}}}?current_version={{{{current_version}}}}"
+            )
+            .parse()
+            .ok()
+        })
+        .collect();
+    if endpoints.is_empty() {
+        return Ok(None);
+    }
+
+    let failed = |e: tauri_plugin_updater::Error| {
+        trf!(
+            "No se pudo comprobar si hay actualizaciones: {e}",
+            "Could not check for updates: {e}"
+        )
+    };
+    let found = app
+        .updater_builder()
+        .endpoints(endpoints)
+        .map_err(failed)?
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(failed)?
+        .check()
+        .await
+        .map_err(failed)?;
+
+    let info = found.as_ref().map(|update| UpdateInfo {
+        version: update.version.clone(),
+        current_version: update.current_version.clone(),
+        notes: update.body.clone().filter(|notes| !notes.trim().is_empty()),
+        date: update
+            .raw_json
+            .get("pub_date")
+            .and_then(|date| date.as_str())
+            .map(str::to_string),
+    });
+    *state.update.lock().unwrap_or_else(|e| e.into_inner()) = found;
+    Ok(info)
+}
+
+/// Downloads the update found by `update_check`, verifies its signature,
+/// installs it and restarts the app.
+#[tauri::command(rename_all = "snake_case")]
+async fn update_install(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    on_event: Channel<UpdateEvent>,
+) -> CommandResult<()> {
+    let update = state
+        .update
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .ok_or_else(|| {
+            tr(
+                "No hay ninguna actualización pendiente",
+                "There is no pending update",
+            )
+            .to_string()
+        })?;
+
+    let progress = on_event.clone();
+    let mut downloaded = 0u64;
+    update
+        .download_and_install(
+            move |chunk, total| {
+                downloaded += chunk as u64;
+                let _ = progress.send(UpdateEvent::Progress { downloaded, total });
+            },
+            move || {
+                let _ = on_event.send(UpdateEvent::Installing);
+            },
+        )
+        .await
+        .map_err(|e| {
+            trf!(
+                "No se pudo instalar la actualización: {e}",
+                "Could not install the update: {e}"
+            )
+        })?;
+    // On Windows the installer has already taken over and closed the app.
+    app.restart()
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn app_set_language(language: Language) {
+    i18n::set_language(language);
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -157,13 +572,25 @@ fn category_delete(state: State<'_, AppState>, id: Uuid) -> CommandResult<()> {
 // Async so that it runs on the tokio runtime, which the session task needs.
 #[tauri::command(rename_all = "snake_case")]
 async fn session_open(
+    app: AppHandle,
     state: State<'_, AppState>,
     request: OpenRequest,
     on_event: Channel<SessionEvent>,
 ) -> CommandResult<Uuid> {
     let emit = Arc::new(move |event: SessionEvent| {
+        // Connecting updated the host's "last used" time.
+        let connected = matches!(
+            event,
+            SessionEvent::Status {
+                stage: Stage::Connected,
+                ..
+            }
+        );
         // Fails only if the webview is gone, in which case nobody is listening.
         let _ = on_event.send(event);
+        if connected {
+            let _ = app.emit("vault_changed", ());
+        }
     });
     state.sessions.open(request, emit).map_err(message)
 }
@@ -276,7 +703,10 @@ async fn sftp_pick_upload(
     let picked = app
         .dialog()
         .file()
-        .set_title("Elige los archivos que quieres subir")
+        .set_title(tr(
+            "Elige los archivos que quieres subir",
+            "Choose the files to upload",
+        ))
         .blocking_pick_files()
         .unwrap_or_default();
     let paths = picked
@@ -294,19 +724,22 @@ async fn sftp_download(
     remote_paths: Vec<String>,
 ) -> CommandResult<Vec<Uuid>> {
     let sftp = state.sessions.sftp(session_id).map_err(message)?;
-    let mut dialog = app
-        .dialog()
-        .file()
-        .set_title("Elige dónde guardar la descarga");
+    let mut dialog = app.dialog().file().set_title(tr(
+        "Elige dónde guardar la descarga",
+        "Choose where to save the download",
+    ));
     if let Ok(downloads) = app.path().download_dir() {
         dialog = dialog.set_directory(downloads);
     }
     let Some(folder) = dialog.blocking_pick_folder() else {
         return Ok(Vec::new());
     };
-    let folder = folder
-        .into_path()
-        .map_err(|e| format!("No se pudo usar esa carpeta: {e}"))?;
+    let folder = folder.into_path().map_err(|e| {
+        trf!(
+            "No se pudo usar esa carpeta: {e}",
+            "Cannot use that folder: {e}"
+        )
+    })?;
     Ok(sftp.download(remote_paths, &folder))
 }
 
@@ -594,6 +1027,7 @@ fn setup(app: &tauri::App) -> Result<(), CoreError> {
         store,
         secrets,
         sync,
+        update: Mutex::new(None),
     });
     Ok(())
 }
@@ -602,12 +1036,24 @@ fn setup(app: &tauri::App) -> Result<(), CoreError> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        // After an update the app relaunches itself. A window that comes up
+        // behind the others is not painted until the user finds it, so bring
+        // it forward once its page is ready.
+        .on_page_load(|webview, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                let _ = webview.window().set_focus();
+            }
+        })
         .setup(|app| {
             if let Err(e) = setup(app) {
                 // Without the vault nothing works: say why instead of
                 // closing silently.
                 app.dialog()
-                    .message(format!("SSHPro no puede arrancar.\n\n{e}"))
+                    .message(trf!(
+                        "SSHPro no puede arrancar.\n\n{e}",
+                        "SSHPro cannot start.\n\n{e}"
+                    ))
                     .kind(MessageDialogKind::Error)
                     .title("SSHPro")
                     .blocking_show();
@@ -624,6 +1070,22 @@ pub fn run() {
             category_save,
             category_delete,
             key_import,
+            key_add,
+            key_generate,
+            key_set_public,
+            host_set_category,
+            host_duplicate,
+            host_publish,
+            export_vault,
+            import_pick,
+            import_vault,
+            app_set_language,
+            local_home,
+            local_roots,
+            local_list,
+            sftp_download_to,
+            update_check,
+            update_install,
             key_rename,
             key_forget_passphrase,
             key_delete,

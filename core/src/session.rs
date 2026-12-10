@@ -22,11 +22,13 @@ use tokio::sync::{mpsc, Notify};
 use uuid::Uuid;
 
 use crate::error::{CoreError, Result};
+use crate::i18n::tr;
 use crate::model::{AuthMethod, Endpoint, Host, KnownHost};
 use crate::probe;
 use crate::secrets::{Secret, SecretStore};
 use crate::sftp::{Sftp, Transfer};
 use crate::store::Store;
+use crate::trf;
 
 const TERM: &str = "xterm-256color";
 const MAX_SECRET_ATTEMPTS: usize = 3;
@@ -325,7 +327,7 @@ impl SessionTask {
             .request_pty(false, TERM, self.request.cols, self.request.rows, 0, 0, &[])
             .await?;
         channel.request_shell(false).await?;
-        self.status(Stage::Connected, Some(&endpoint));
+        self.connected(&endpoint);
 
         let mut exit_status = None;
         loop {
@@ -362,19 +364,24 @@ impl SessionTask {
     ) -> Result<Option<u32>> {
         let channel = session.channel_open_session().await?;
         channel.request_subsystem(true, "sftp").await?;
-        let sftp = SftpSession::new(channel.into_stream())
-            .await
-            .map_err(|e| CoreError::Sftp(format!("El servidor no ofrece SFTP ({e})")))?;
+        let sftp = SftpSession::new(channel.into_stream()).await.map_err(|e| {
+            CoreError::Sftp(trf!(
+                "El servidor no ofrece SFTP ({e})",
+                "The server does not offer SFTP ({e})"
+            ))
+        })?;
         let sftp = Sftp::new(sftp, self.emit.clone());
         let home = sftp.home().await;
         *self.sftp.lock().unwrap_or_else(|e| e.into_inner()) = Some(sftp);
-        self.status(Stage::Connected, Some(endpoint));
+        self.connected(endpoint);
         (self.emit)(SessionEvent::SftpReady { home });
 
         while !session.is_closed() {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
-        Err(CoreError::Sftp("Se perdió la conexión".to_string()))
+        Err(CoreError::Sftp(
+            tr("Se perdió la conexión", "The connection was lost").to_string(),
+        ))
     }
 
     async fn reach(&self) -> Result<(Endpoint, TcpStream)> {
@@ -403,8 +410,17 @@ impl SessionTask {
         let key = match self.host.auth.clone() {
             AuthMethod::Password => return self.authenticate_password(session).await,
             AuthMethod::Key { key_id } => {
-                let saved = self.store.key(key_id)?.passphrase_saved;
-                let material = self.store.key_material(key_id)?;
+                let missing = |_| {
+                    CoreError::Invalid(
+                        tr(
+                            "La clave guardada de este host ya no existe. Edita el host y elige otra.",
+                            "The saved key for this host no longer exists. Edit the host and choose another one.",
+                        )
+                        .into(),
+                    )
+                };
+                let saved = self.store.key(key_id).map_err(missing)?.passphrase_saved;
+                let material = self.store.key_material(key_id).map_err(missing)?;
                 self.unlock_key(
                     KeySource::Saved(material),
                     Remembered::Key { key_id, saved },
@@ -487,7 +503,9 @@ impl SessionTask {
             }
             retry = true;
         }
-        Err(CoreError::KeyUnreadable("passphrase incorrecta".into()))
+        Err(CoreError::KeyUnreadable(
+            tr("passphrase incorrecta", "wrong passphrase").into(),
+        ))
     }
 
     async fn ask_secret(&mut self, kind: SecretKind, retry: bool) -> Result<(String, bool)> {
@@ -525,6 +543,13 @@ impl SessionTask {
             }
         }
         Ok(())
+    }
+
+    /// The session is usable: remember when, then tell the UI.
+    fn connected(&self, endpoint: &Endpoint) {
+        // Only feeds the "recently used" order; never worth failing over.
+        let _ = self.store.touch_host(self.host.id);
+        self.status(Stage::Connected, Some(endpoint));
     }
 
     fn status(&self, stage: Stage, endpoint: Option<&Endpoint>) {

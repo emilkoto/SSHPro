@@ -25,3 +25,14 @@ export function randomCode(groups: number, size: number): string {
   });
   return out;
 }
+
+/** Línea pública OpenSSH inventada pero con forma creíble. */
+export function fakePublicKey(keyType: string, comment: string, seed: string): string {
+  const body = fakeFingerprint(seed).slice(7) + fakeFingerprint(seed + "#").slice(7, 32);
+  const prefix = keyType.startsWith("ssh-rsa")
+    ? "AAAAB3NzaC1yc2E"
+    : keyType.startsWith("ecdsa")
+      ? "AAAAE2VjZHNhLXNoYTItbmlzdHA"
+      : "AAAAC3NzaC1lZDI1NTE5AAAAI";
+  return `${keyType} ${prefix}${body} ${comment.trim().replace(/\s+/g, "-")}`;
+}

@@ -1,7 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 export type MenuItem =
-  | { kind?: "item"; label: string; icon?: ReactNode; danger?: boolean; onSelect: () => void }
+  | {
+      kind?: "item";
+      label: string;
+      icon?: ReactNode;
+      danger?: boolean;
+      disabled?: boolean;
+      /** Atajo de teclado, solo informativo. */
+      hint?: string;
+      onSelect: () => void;
+    }
   | { kind: "separator" }
   | { kind: "heading"; label: string };
 
@@ -19,7 +28,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
       x: Math.max(4, Math.min(menu.x, window.innerWidth - r.width - 4)),
       y: Math.max(4, Math.min(menu.y, window.innerHeight - r.height - 4)),
     });
-    el.querySelector<HTMLElement>("button")?.focus();
+    el.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
   }, [menu]);
 
   useEffect(() => {
@@ -37,7 +46,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
   }, [onClose]);
 
   const move = (delta: number) => {
-    const buttons = [...(ref.current?.querySelectorAll<HTMLElement>("button") ?? [])];
+    const buttons = [...(ref.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? [])];
     if (buttons.length === 0) return;
     const i = buttons.indexOf(document.activeElement as HTMLElement);
     buttons[(i + delta + buttons.length) % buttons.length].focus();
@@ -75,6 +84,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
             key={i}
             role="menuitem"
             className={`menu__item${item.danger ? " menu__item--danger" : ""}`}
+            disabled={item.disabled}
             onClick={() => {
               onClose();
               item.onSelect();
@@ -82,6 +92,7 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
           >
             <span className="menu__icon">{item.icon}</span>
             {item.label}
+            {item.hint && <span className="menu__hint">{item.hint}</span>}
           </button>
         );
       })}

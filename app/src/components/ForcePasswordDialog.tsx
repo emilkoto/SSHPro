@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { backend, errorMessage } from "../ipc";
 import { MIN_PASSWORD } from "../account";
+import { t, tRich } from "../i18n";
 import { IconKey } from "../icons";
 import { Modal } from "./Modal";
 import { RecoveryKeyStep } from "./RecoveryKeyStep";
@@ -39,13 +40,13 @@ export function ForcePasswordDialog({ email, onRefresh, onDone }: Props) {
     e.preventDefault();
     if (busy) return;
     const found: Errors = {};
-    if (!current) found.current = "Escribe la contraseña temporal que te dio el administrador.";
+    if (!current) found.current = t("forcePassword.currentRequired");
     if (next.length < MIN_PASSWORD) {
-      found.next = `La contraseña debe tener al menos ${MIN_PASSWORD} caracteres.`;
+      found.next = t("account.passwordTooShort", { min: MIN_PASSWORD });
     } else if (next === current) {
-      found.next = "Debe ser distinta de la contraseña temporal.";
+      found.next = t("forcePassword.mustDiffer");
     }
-    if (!found.next && repeat !== next) found.repeat = "Las contraseñas no coinciden.";
+    if (!found.next && repeat !== next) found.repeat = t("account.passwordsMismatch");
     setErrors(found);
     if (Object.keys(found).length > 0) return;
 
@@ -84,7 +85,7 @@ export function ForcePasswordDialog({ email, onRefresh, onDone }: Props) {
     return (
       <RecoveryKeyStep
         recoveryKey={recoveryKey}
-        intro="Tu contraseña está cambiada."
+        intro={t("forcePassword.introChanged")}
         onDone={() => {
           setRecoveryKey(null);
           onDone();
@@ -95,7 +96,7 @@ export function ForcePasswordDialog({ email, onRefresh, onDone }: Props) {
 
   return (
     <Modal
-      title="Elige tu contraseña"
+      title={t("forcePassword.title")}
       icon={<IconKey size={20} />}
       onClose={() => {}}
       width={480}
@@ -107,7 +108,7 @@ export function ForcePasswordDialog({ email, onRefresh, onDone }: Props) {
             disabled={busy !== null}
             onClick={() => void logout()}
           >
-            {busy === "logout" ? "Cerrando sesión…" : "Cerrar sesión"}
+            {busy === "logout" ? t("common.signingOut") : t("common.signOut")}
           </button>
           <button
             type="submit"
@@ -115,19 +116,19 @@ export function ForcePasswordDialog({ email, onRefresh, onDone }: Props) {
             className="btn btn--primary"
             disabled={busy !== null}
           >
-            {busy === "save" ? "Cambiando contraseña…" : "Cambiar contraseña"}
+            {busy === "save" ? t("forcePassword.changing") : t("forcePassword.change")}
           </button>
         </>
       }
     >
       <form id="force-password-form" className="form" onSubmit={submit} noValidate>
         <p className="modal__text">
-          El administrador creó tu cuenta{email ? <> (<strong>{email}</strong>)</> : null} con
-          una contraseña temporal. Antes de seguir tienes que elegir una que solo conozcas tú:
-          tus datos se cifran con ella.
+          {email
+            ? tRich("forcePassword.bodyEmail", { email: <strong>{email}</strong> })
+            : t("forcePassword.body")}
         </p>
         <label className="field">
-          <span className="field__label">Contraseña temporal</span>
+          <span className="field__label">{t("account.tempPassword")}</span>
           <input
             type="password"
             value={current}
@@ -141,7 +142,8 @@ export function ForcePasswordDialog({ email, onRefresh, onDone }: Props) {
         </label>
         <label className="field">
           <span className="field__label">
-            Contraseña nueva <span className="muted">— mínimo {MIN_PASSWORD} caracteres</span>
+            {t("forcePassword.newPassword")}{" "}
+            <span className="muted">{t("account.minChars", { min: MIN_PASSWORD })}</span>
           </span>
           <input
             type="password"
@@ -154,7 +156,7 @@ export function ForcePasswordDialog({ email, onRefresh, onDone }: Props) {
           {errors.next && <span className="form-error">{errors.next}</span>}
         </label>
         <label className="field">
-          <span className="field__label">Repetir contraseña nueva</span>
+          <span className="field__label">{t("forcePassword.repeatNew")}</span>
           <input
             type="password"
             value={repeat}
@@ -171,8 +173,7 @@ export function ForcePasswordDialog({ email, onRefresh, onDone }: Props) {
           </p>
         )}
         <p className="muted field__hint">
-          Hasta que la cambies no se sincroniza nada. Si no eres tú quien debe usar esta cuenta,
-          cierra la sesión.
+          {t("forcePassword.hint")}
         </p>
       </form>
     </Modal>

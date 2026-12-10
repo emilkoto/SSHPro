@@ -1,5 +1,6 @@
 // Validación en cliente, espejo de la del núcleo (docs/ipc.md):
 // nombre y usuario no vacíos, al menos un endpoint, puerto válido.
+import { t } from "./i18n";
 import type { AuthMethod, Host, HostInput, Id, SshKey } from "./ipc";
 
 export type EndpointDraft = {
@@ -56,7 +57,7 @@ export function draftFromHost(
       keyPath: "",
       tagsText: "",
       notes: "",
-      endpoints: [newEndpointDraft("Principal")],
+      endpoints: [newEndpointDraft(t("validation.defaultEndpointLabel"))],
     };
   }
   return {
@@ -96,18 +97,18 @@ export function parseTags(text: string): string[] {
 
 export function validateHostDraft(d: HostDraft): HostErrors {
   const errors: HostErrors = { endpointRows: {} };
-  if (!d.name.trim()) errors.name = "El nombre es obligatorio.";
-  if (!d.username.trim()) errors.username = "El usuario es obligatorio.";
-  if (d.authType === "key" && !d.keyId) errors.keyId = "Selecciona o importa una clave.";
+  if (!d.name.trim()) errors.name = t("validation.nameRequired");
+  if (!d.username.trim()) errors.username = t("validation.usernameRequired");
+  if (d.authType === "key" && !d.keyId) errors.keyId = t("validation.keyRequired");
   if (d.authType === "key_file" && !d.keyPath.trim()) {
-    errors.keyPath = "Indica la ruta de la clave privada.";
+    errors.keyPath = t("validation.keyPathRequired");
   }
-  if (d.endpoints.length === 0) errors.endpoints = "Añade al menos un endpoint.";
+  if (d.endpoints.length === 0) errors.endpoints = t("validation.endpointRequired");
   for (const e of d.endpoints) {
     const row: { address?: string; port?: string } = {};
-    if (!e.address.trim()) row.address = "Dirección obligatoria.";
-    else if (/\s/.test(e.address.trim())) row.address = "La dirección no puede contener espacios.";
-    if (parsePort(e.port) === null) row.port = "Puerto entre 1 y 65535.";
+    if (!e.address.trim()) row.address = t("validation.addressRequired");
+    else if (/\s/.test(e.address.trim())) row.address = t("validation.addressNoSpaces");
+    if (parsePort(e.port) === null) row.port = t("validation.portRange");
     if (row.address || row.port) errors.endpointRows[e.key] = row;
   }
   return errors;
@@ -151,7 +152,7 @@ export function shortFingerprint(fp: string | null): string {
 
 /** Texto de una clave para listas: nombre · tipo · huella corta. */
 export function keySummary(k: SshKey): string {
-  return [k.name, k.key_type ?? (k.encrypted ? "protegida" : null), shortFingerprint(k.fingerprint)]
+  return [k.name, k.key_type ?? (k.encrypted ? t("validation.keyProtected") : null), shortFingerprint(k.fingerprint)]
     .filter(Boolean)
     .join(" · ");
 }

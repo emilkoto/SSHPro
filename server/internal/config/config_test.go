@@ -15,7 +15,7 @@ func TestFromEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	vars := []string{"SSHPRO_LISTEN", "SSHPRO_DATA_DIR", "SSHPRO_PEPPER", "SSHPRO_PEPPER_FILE",
-		"SSHPRO_BOOTSTRAP_TOKEN", "SSHPRO_TLS_CERT", "SSHPRO_TLS_KEY", "SSHPRO_TRUST_PROXY"}
+		"SSHPRO_BOOTSTRAP_TOKEN", "SSHPRO_TLS_CERT", "SSHPRO_TLS_KEY", "SSHPRO_TRUST_PROXY", "SSHPRO_UPDATES_DIR"}
 
 	cases := []struct {
 		name string
@@ -33,6 +33,9 @@ func TestFromEnv(t *testing.T) {
 		{"short bootstrap token", map[string]string{"SSHPRO_PEPPER": good, "SSHPRO_BOOTSTRAP_TOKEN": "short"}, false},
 		{"cert without key", map[string]string{"SSHPRO_PEPPER": good, "SSHPRO_TLS_CERT": "/c.pem"}, false},
 		{"bad trust proxy", map[string]string{"SSHPRO_PEPPER": good, "SSHPRO_TRUST_PROXY": "maybe"}, false},
+		{"updates dir default", map[string]string{"SSHPRO_PEPPER": good, "SSHPRO_DATA_DIR": "/srv/sshpro"}, true},
+		{"updates dir empty", map[string]string{"SSHPRO_PEPPER": good, "SSHPRO_DATA_DIR": "/srv/sshpro", "SSHPRO_UPDATES_DIR": ""}, true},
+		{"updates dir set", map[string]string{"SSHPRO_PEPPER": good, "SSHPRO_UPDATES_DIR": "/srv/releases"}, true},
 		{"everything", map[string]string{"SSHPRO_PEPPER": good, "SSHPRO_BOOTSTRAP_TOKEN": strings.Repeat("t", 32),
 			"SSHPRO_TLS_CERT": "/c.pem", "SSHPRO_TLS_KEY": "/k.pem", "SSHPRO_TRUST_PROXY": "true", "SSHPRO_LISTEN": ":8443"}, true},
 	}
@@ -57,6 +60,11 @@ func TestFromEnv(t *testing.T) {
 			}
 			if len(cfg.Pepper) < MinPepperBytes {
 				t.Fatalf("pepper has %d bytes", len(cfg.Pepper))
+			}
+			wantUpdates := map[string]string{"updates dir default": filepath.Join("/srv/sshpro", "updates"),
+				"updates dir empty": filepath.Join("/srv/sshpro", "updates"), "updates dir set": "/srv/releases"}
+			if want, ok := wantUpdates[c.name]; ok && cfg.UpdatesDir != want {
+				t.Fatalf("UpdatesDir = %q, want %q", cfg.UpdatesDir, want)
 			}
 			if c.name == "everything" && (!cfg.TLS() || !cfg.TrustProxy || cfg.Listen != ":8443") {
 				t.Fatalf("unexpected config: listen=%s tls=%v proxy=%v", cfg.Listen, cfg.TLS(), cfg.TrustProxy)

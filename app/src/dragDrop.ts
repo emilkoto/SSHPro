@@ -2,13 +2,17 @@
 //
 // En Tauri las rutas locales llegan por `onDragDropEvent` (una suscripción para
 // toda la ventana); aquí se reparte cada evento al panel que hay bajo el cursor.
-// La posición llega en píxeles físicos: se divide entre `devicePixelRatio`.
+// La posición llega en píxeles físicos en Windows (se divide entre
+// `devicePixelRatio`) pero en puntos lógicos en macOS, aunque Tauri la declare
+// física: wry pasa tal cual las coordenadas de la vista. Dividirla allí la deja
+// a la mitad en pantallas Retina y el archivo cae fuera del panel.
 //
 // En el navegador (núcleo simulado) no hay rutas locales: se aceptan los
 // arrastres HTML5 inventando una ruta por archivo, y `window.__sshproDrop`
 // permite simular la secuencia completa desde la consola:
 //   __sshproDrop(["/tmp/a.txt", "/tmp/fotos"], 900, 400)   // x, y en píxeles CSS
 import { backend, insideTauri } from "./ipc";
+import { isMac } from "./shortcuts";
 
 export type DropTarget = {
   /** Raíz del panel; lleva `data-drop-pane`. Las filas de carpeta llevan `data-drop-dir`. */
@@ -79,7 +83,7 @@ function listenTauri(): () => void {
     .then(({ getCurrentWebview }) =>
       getCurrentWebview().onDragDropEvent(({ payload }) => {
         if (payload.type === "leave") return dispatchDragDrop({ type: "leave" });
-        const scale = window.devicePixelRatio || 1;
+        const scale = isMac ? 1 : window.devicePixelRatio || 1;
         const x = payload.position.x / scale;
         const y = payload.position.y / scale;
         if (payload.type === "drop") dispatchDragDrop({ type: "drop", x, y, paths: payload.paths });

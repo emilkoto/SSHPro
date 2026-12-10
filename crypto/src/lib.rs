@@ -18,10 +18,12 @@
 mod base32;
 mod envelope;
 mod error;
+mod export;
 mod kdf;
 mod keys;
 
 pub use error::{CryptoError, Result};
+pub use export::{open_with_password, seal_with_password};
 pub use kdf::{KdfParams, MasterKey, SALT_LEN};
 pub use keys::{item_key_version, public_key_fingerprint, Id, RecoveryKey, TeamKey, UserKeypair};
 
@@ -53,6 +55,10 @@ pub mod context {
     pub const ITEM_AAD: &[u8] = b"sshpro/v1/item";
     /// AAD prefix for the user's encrypted private key.
     pub const USER_KEY_AAD: &[u8] = b"sshpro/v1/user-key";
+    /// HKDF info for the key of a password-protected export file.
+    pub const EXPORT_KEY: &[u8] = b"sshpro/v1/export-key";
+    /// AAD of a password-protected export file.
+    pub const EXPORT_AAD: &[u8] = b"sshpro/v1/export";
 }
 
 /// Envelope format version (first byte of every encrypted blob).
@@ -80,6 +86,8 @@ mod tests {
             context::RECOVERY_AUTH,
             context::ITEM_AAD,
             context::USER_KEY_AAD,
+            context::EXPORT_KEY,
+            context::EXPORT_AAD,
         ];
         for (i, a) in labels.iter().enumerate() {
             for b in &labels[i + 1..] {

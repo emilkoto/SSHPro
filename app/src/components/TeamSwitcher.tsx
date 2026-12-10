@@ -1,6 +1,7 @@
 import { useState, type MouseEvent } from "react";
 import type { Id, Team } from "../ipc";
 import { teamSubtitle } from "../account";
+import { t } from "../i18n";
 import { IconCheck, IconPlus, IconSelector, IconUser, IconUsers } from "../icons";
 import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu";
 
@@ -20,17 +21,17 @@ export function TeamSwitcher({ teams, team, onSelect, onNewTeam, onManageTeam }:
   const open = (e: MouseEvent) => {
     const r = e.currentTarget.getBoundingClientRect();
     const items: MenuItem[] = [
-      { kind: "heading", label: "Teams" },
+      { kind: "heading", label: t("common.teams") },
       ...teams.map(
-        (t): MenuItem => ({
-          label: `${t.name} · ${teamSubtitle(t)}`,
-          icon: t.id === team.id ? <IconCheck /> : undefined,
-          onSelect: () => onSelect(t.id),
+        (other): MenuItem => ({
+          label: `${other.name} · ${teamSubtitle(other)}`,
+          icon: other.id === team.id ? <IconCheck /> : undefined,
+          onSelect: () => onSelect(other.id),
         }),
       ),
       { kind: "separator" },
-      { label: "Nuevo team…", icon: <IconPlus />, onSelect: onNewTeam },
-      { label: "Gestionar team…", icon: <IconUsers />, onSelect: onManageTeam },
+      { label: t("teamSwitcher.new"), icon: <IconPlus />, onSelect: onNewTeam },
+      { label: t("teamSwitcher.manage"), icon: <IconUsers />, onSelect: onManageTeam },
     ];
     setMenu({ x: r.left, y: r.bottom + 4, items });
   };
@@ -40,8 +41,8 @@ export function TeamSwitcher({ teams, team, onSelect, onNewTeam, onManageTeam }:
       <button
         className={`team-switcher${compact ? " team-switcher--compact" : ""}`}
         aria-haspopup="menu"
-        aria-label={`Team: ${team.name} (${teamSubtitle(team)}). Cambiar o gestionar.`}
-        title="Cambiar de team"
+        aria-label={t("teamSwitcher.aria", { name: team.name, role: teamSubtitle(team) })}
+        title={t("teamSwitcher.title")}
         onClick={open}
       >
         <span className="team-switcher__icon">{team.personal ? <IconUser /> : <IconUsers />}</span>

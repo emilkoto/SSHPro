@@ -156,6 +156,12 @@ export const IconSelector = (p: P) => (
     <path d="M5 6.25L8 3.5l3 2.75M5 9.75l3 2.75 3-2.75" />
   </Svg>
 );
+export const IconGlobe = (p: P) => (
+  <Svg {...p}>
+    <circle cx="8" cy="8" r="5.5" />
+    <path d="M2.5 8h11M8 2.5c1.6 1.5 2.4 3.3 2.4 5.5S9.6 12 8 13.5C6.4 12 5.6 10.2 5.6 8S6.4 4 8 2.5z" />
+  </Svg>
+);
 export const IconSettings = (p: P) => (
   <Svg {...p}>
     <path d="M2.5 4.5h4M10 4.5h3.5M2.5 11.5h3.5M9.5 11.5h4" />
@@ -217,5 +223,34 @@ export const IconDownload = (p: P) => (
 export const IconWrap = (p: P) => (
   <Svg {...p}>
     <path d="M2.5 3.75h11M2.5 7.75h8.75a2.25 2.25 0 010 4.5H8.5M10 10.5l-1.75 1.75L10 14M2.5 11.75h3" />
+  </Svg>
+);
+/** Vista dividida de SFTP: dos paneles con flechas de ida y vuelta. */
+export const IconPanels = (p: P) => (
+  <Svg {...p}>
+    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.75" />
+    <path d="M8 2.75v10.5M3.75 8h2.5M5.25 6.75L6.5 8 5.25 9.25M12.25 8h-2.5M10.75 6.75L9.5 8l1.25 1.25" strokeWidth="1.2" />
+  </Svg>
+);
+export const IconComputer = (p: P) => (
+  <Svg {...p}>
+    <rect x="2.75" y="3.25" width="10.5" height="7" rx="1.25" />
+    <path d="M1.5 12.75h13" />
+  </Svg>
+);
+export const IconDrive = (p: P) => (
+  <Svg {...p}>
+    <rect x="1.75" y="8.25" width="12.5" height="4.5" rx="1.25" />
+    <path d="M2.5 8.5l1.6-4.4c.15-.5.6-.85 1.1-.85h5.6c.5 0 .95.35 1.1.85l1.6 4.4M11.5 10.5h.01" />
+  </Svg>
+);
+export const IconArrowRight = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.75 8h10.5M9.5 4.25L13.25 8 9.5 11.75" />
+  </Svg>
+);
+export const IconArrowLeft = (p: P) => (
+  <Svg {...p}>
+    <path d="M13.25 8H2.75M6.5 4.25L2.75 8l3.75 3.75" />
   </Svg>
 );

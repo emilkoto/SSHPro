@@ -30,6 +30,8 @@ type Limits struct {
 	Recover  RatePair
 	// Register is per IP only: the invite token is the credential.
 	Register Rate
+	// Updates is per IP, shared by update checks and downloads.
+	Updates Rate
 }
 
 // DefaultLimits returns the production defaults.
@@ -44,6 +46,8 @@ func DefaultLimits() Limits {
 		Login:         RatePair{Email: Rate{Burst: 10, Every: time.Minute}, IP: Rate{Burst: 30, Every: 10 * time.Second}},
 		Recover:       RatePair{Email: Rate{Burst: 5, Every: 5 * time.Minute}, IP: Rate{Burst: 10, Every: time.Minute}},
 		Register:      Rate{Burst: 10, Every: time.Minute},
+		// Loose: cheap public GETs, and a whole office may share one address.
+		Updates: Rate{Burst: 120, Every: time.Second},
 	}
 }
 
@@ -64,8 +68,12 @@ type Deps struct {
 	Pepper []byte
 	// BootstrapToken lets the first user register; empty disables it.
 	BootstrapToken string
-	// TrustProxy honours X-Forwarded-For for rate limiting.
+	// TrustProxy honours X-Forwarded-For for rate limiting and
+	// X-Forwarded-Proto for the URLs of app updates.
 	TrustProxy bool
+	// UpdatesDir holds manifest.json and the app update artifacts. It may be
+	// missing or read-only; empty disables updates.
+	UpdatesDir string
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 	// Limits overrides DefaultLimits when non-nil.
@@ -85,6 +93,7 @@ type api struct {
 	now        func() time.Time
 	lim        Limits
 	rl         *rateLimiter
+	updates    *updateSource
 }
 
 // NewRouter builds the HTTP handler for the whole API.
@@ -100,6 +109,7 @@ func NewRouter(d Deps) http.Handler {
 		a.lim = *d.Limits
 	}
 	a.rl = newRateLimiter(a.now)
+	a.updates = &updateSource{dir: d.UpdatesDir, log: d.Log}
 	// Both are derived from the pepper so they are stable across restarts
 	// and need no extra secret.
 	a.fakeSalt = hmacSHA256(d.Pepper, []byte("sshpro/v1/prelogin-fake-salt"))
@@ -118,6 +128,10 @@ func NewRouter(d Deps) http.Handler {
 	privPending := func(pattern string, h authedFunc) { mux.Handle(pattern, a.handle(a.authed(h, true))) }
 
 	pub("GET /healthz", a.health)
+
+	// Public on purpose: an app that is not signed in must still update.
+	pub("GET /v1/updates/{target}/{arch}", a.checkUpdate)
+	pub("GET /v1/updates/files/{name}", a.downloadUpdate)
 
 	pub("POST /v1/auth/prelogin", a.prelogin)
 	pub("POST /v1/auth/register", a.register)

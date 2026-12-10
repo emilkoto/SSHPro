@@ -99,6 +99,11 @@ impl MasterKey {
         expand(&self.0, context::KEK)
     }
 
+    /// Encrypts an export file protected by this password.
+    pub(crate) fn export_key(&self) -> Zeroizing<[u8; KEY_LEN]> {
+        expand(&self.0, context::EXPORT_KEY)
+    }
+
     #[cfg(test)]
     pub(crate) fn from_bytes(bytes: [u8; KEY_LEN]) -> Self {
         Self(Zeroizing::new(bytes))

@@ -806,6 +806,11 @@ textarea {
   background: var(--panel);
   color: var(--muted);
   font-size: 12px;
+  cursor: grab; /* se arrastra para mover el panel */
+}
+
+.pane-head button {
+  cursor: pointer;
 }
 
 .terminal-pane.is-focused .pane-head {
@@ -1295,6 +1300,12 @@ textarea {
   border-radius: 9px;
   background: var(--raised);
   font-size: 11px;
+}
+
+/* Valor actual de un ajuste (p. ej. el idioma). */
+.sidebar__value {
+  color: var(--faint);
+  font-size: 12px;
 }
 
 .key-picker {
@@ -2738,4 +2749,747 @@ textarea {
 
 .sftp-state .btn {
   color: var(--text);
+}
+
+/* ── Menú: atajo y opción desactivada ────────────────── */
+
+.menu__hint {
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.menu__item:disabled {
+  color: var(--faint);
+  cursor: default;
+  background: transparent;
+}
+
+.menu__item:disabled .menu__icon {
+  color: inherit;
+}
+
+/* ── Terminal: aviso del portapapeles ────────────────── */
+
+.terminal-pane__notice {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 3;
+  max-width: calc(100% - 24px);
+  padding: 6px 10px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--raised);
+  color: var(--text);
+  font-size: 12px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+}
+
+/* ── Pestaña nueva ───────────────────────────────────── */
+
+.tab-new {
+  flex: none;
+  align-self: center;
+  width: 26px;
+  height: 26px;
+  margin: 0 6px;
+}
+
+.modal.picker .modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.picker__search {
+  flex: none;
+}
+
+.picker__list {
+  flex: 1;
+  min-height: 0;
+  max-height: min(46vh, 420px);
+  overflow-y: auto;
+}
+
+.picker__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 3px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.picker__item.is-active {
+  background: var(--accent-soft);
+}
+
+.picker__text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.picker__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker__place {
+  flex: 0 1 45%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: 12px;
+}
+
+.picker__empty {
+  padding: 28px 0;
+  color: var(--faint);
+  text-align: center;
+}
+
+.picker__help {
+  flex: none;
+  font-size: 11px;
+}
+
+/* ── Vista de hosts: niveles y orden ─────────────────── */
+
+.home__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  margin-bottom: 16px;
+}
+
+.crumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+}
+
+.crumbs__step {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--faint);
+}
+
+.crumbs__item {
+  height: 26px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.crumbs__item:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.crumbs__item[aria-current="page"] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.home__sort {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.home__sort .segmented {
+  width: 270px;
+}
+
+.home__section {
+  margin: 0 0 8px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+  margin-bottom: 22px;
+}
+
+.folder {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  text-align: left;
+  cursor: pointer;
+}
+
+.folder:hover {
+  border-color: var(--border-strong);
+  background: var(--raised);
+}
+
+.folder__icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 7px;
+  background: var(--raised);
+  color: var(--muted);
+}
+
+.folder__text {
+  display: grid;
+  min-width: 0;
+  line-height: 1.3;
+  font-size: 12px;
+}
+
+.folder__name {
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home__level-empty {
+  padding: 40px 0;
+  color: var(--faint);
+  text-align: center;
+}
+
+/* ── Arrastrar hosts entre categorías ────────────────── */
+
+body.is-dragging-host,
+body.is-dragging-host *,
+body.is-dragging-files,
+body.is-dragging-files *,
+body.is-dragging-dock,
+body.is-dragging-dock * {
+  cursor: grabbing !important;
+}
+
+.row--host.is-dragging {
+  opacity: 0.45;
+}
+
+.row--category.is-drop {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.sidebar__tree.is-drop {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.drag-ghost {
+  position: fixed;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--muted);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.drag-ghost span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drag-ghost.is-ok {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* ── Arrastrar pestañas y paneles ────────────────────── */
+
+.tab.is-dragging {
+  background: var(--raised);
+  opacity: 0.55;
+}
+
+.dock-origin,
+.dock-preview,
+.dock-marker {
+  position: fixed;
+  pointer-events: none;
+}
+
+.dock-origin {
+  z-index: 68;
+  background: rgba(16, 18, 23, 0.55);
+}
+
+.dock-preview {
+  z-index: 70;
+  border: 2px solid var(--accent);
+  border-radius: 4px;
+  background: rgba(79, 209, 165, 0.2);
+  transition:
+    left 90ms ease-out,
+    top 90ms ease-out,
+    width 90ms ease-out,
+    height 90ms ease-out;
+}
+
+.dock-marker {
+  z-index: 70;
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+/* ── Claves: pública, pegar y generar ────────────────── */
+
+.copy-field--compact {
+  padding: 6px 6px 6px 10px;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.copy-field--compact .copy-field__value {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  font-size: 11px;
+  letter-spacing: 0;
+  line-height: 1.45;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.copy-field--compact .copy-field__error {
+  flex-basis: auto;
+}
+
+.form textarea.key-text {
+  font-size: 12px;
+  line-height: 1.4;
+  word-break: break-all;
+  resize: vertical;
+}
+
+.keys__nopublic {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.keys__public {
+  gap: 6px;
+}
+
+.keys__public-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.keys__confirm {
+  align-items: flex-start;
+}
+
+.keys__confirm-text {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.keys__users {
+  padding-left: 18px;
+  list-style: disc;
+  font-weight: 600;
+}
+
+/* ── Exportar e importar ─────────────────────────────── */
+
+.backup {
+  display: grid;
+  gap: 14px;
+}
+
+.backup__tabs {
+  width: 240px;
+}
+
+.backup__pick {
+  display: flex;
+  padding: 6px 0;
+}
+
+.backup__file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-sunken);
+}
+
+.backup__path {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.backup__done {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+
+.backup__done strong {
+  color: var(--accent);
+}
+
+.toast--info {
+  border-color: var(--accent);
+}
+
+/* ── Hosts: categoría de cada host en la raíz ────────── */
+
+.card__place {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  justify-self: start;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.card__place svg {
+  flex: none;
+}
+
+.card__place:hover {
+  color: var(--accent);
+}
+
+/* ── SFTP: vista dividida (este equipo ↔ servidor) ───── */
+
+.sftp-pane {
+  container: sftp-pane / inline-size;
+}
+
+/* Conmutador «Este equipo» de la cabecera del panel. */
+.pane-head__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  height: 20px;
+  margin-right: 4px;
+  padding: 0 7px 0 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pane-head__toggle:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.pane-head__toggle.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.sftp-split {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.sftp-side {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.sftp-split.is-split .sftp-side--local {
+  border-right: 1px solid var(--border-strong);
+}
+
+/* Panel sobre el que se soltaría lo que se arrastra desde el otro. */
+.sftp-side.is-drop-zone::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  border: 1px solid var(--accent);
+  pointer-events: none;
+}
+
+.sftp-side__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 32px;
+  padding: 0 6px 0 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sftp-side__head > svg {
+  flex: none;
+}
+
+.sftp-side__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* El servidor queda a la derecha: su botón va pegado al centro, junto al de subir. */
+.sftp-side--remote .sftp-side__head {
+  padding: 0 10px 0 6px;
+}
+
+.sftp-side--remote .sftp-side__title {
+  text-align: right;
+}
+
+.sftp-copy-btn {
+  flex: none;
+  height: 24px;
+}
+
+.sftp-copy-btn:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.sftp-arrow {
+  display: inline-grid;
+}
+
+/* Panel estrecho (ventana mínima con paneles divididos): uno encima del otro. */
+@container sftp-pane (max-width: 520px) {
+  .sftp-split.is-split {
+    flex-direction: column;
+  }
+
+  .sftp-split.is-split .sftp-side--local {
+    border-right: 0;
+    border-bottom: 1px solid var(--border-strong);
+  }
+
+  .sftp-side--remote .sftp-side__head {
+    flex-direction: row-reverse;
+    padding: 0 6px 0 10px;
+  }
+
+  .sftp-side--remote .sftp-side__title {
+    text-align: left;
+  }
+
+  /* Este equipo queda arriba: subir es hacia abajo y descargar, hacia arriba. */
+  .sftp-arrow {
+    transform: rotate(90deg);
+  }
+}
+
+@container sftp-pane (max-width: 300px) {
+  .pane-head__toggle span {
+    display: none;
+  }
+
+  .pane-head__toggle {
+    padding: 0 4px;
+  }
+}
+
+/* ── Actualizaciones de la app ───────────────────────── */
+
+.update-banner {
+  flex: none;
+  border-bottom: 1px solid var(--accent);
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--panel);
+}
+
+.update-banner--error {
+  border-bottom-color: var(--danger);
+  background: linear-gradient(var(--danger-soft), var(--danger-soft)), var(--panel);
+}
+
+.update-banner__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 8px 4px 12px;
+}
+
+.update-banner__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  color: var(--accent);
+}
+
+.update-banner--error .update-banner__icon {
+  color: var(--danger);
+}
+
+.update-banner__icon .spinner {
+  width: 14px;
+  height: 14px;
+}
+
+.update-banner__text {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.update-banner__notes-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.update-banner__notes-toggle:hover {
+  color: var(--text);
+}
+
+.update-banner__notes-toggle .chevron {
+  display: grid;
+}
+
+.update-banner__notes-toggle .chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.update-banner__space {
+  flex: 1;
+}
+
+.update-banner .btn {
+  flex: none;
+}
+
+.update-banner__bar {
+  margin: 0 12px 6px 36px;
+}
+
+.update-banner__notes {
+  max-height: 140px;
+  margin: 0;
+  padding: 2px 12px 10px 36px;
+  overflow-y: auto;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.sidebar__keys:disabled {
+  cursor: default;
+}
+
+.sidebar__value--new {
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.sidebar__update {
+  flex: none;
+  margin: 0;
+  padding: 0 12px 8px 36px;
+  color: var(--accent);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.sidebar__update--error {
+  max-height: 84px;
+  overflow-y: auto;
+  color: var(--danger);
+  -webkit-user-select: text;
+  user-select: text;
 }

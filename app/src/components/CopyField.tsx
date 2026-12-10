@@ -1,17 +1,23 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "../i18n";
 import { IconCheck, IconCopy } from "../icons";
 
-type Props = { value: string; label: string };
+type Props = {
+  value: string;
+  label: string;
+  /** Letra pequeña y como mucho dos líneas a la vista (se copia el valor entero). */
+  compact?: boolean;
+};
 
 /** Valor en monoespaciado, seleccionable, con botón de copiar. */
-export function CopyField({ value, label }: Props) {
+export function CopyField({ value, label, compact = false }: Props) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const valueRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (state === "idle") return;
-    const t = window.setTimeout(() => setState("idle"), 2500);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => setState("idle"), 2500);
+    return () => window.clearTimeout(timer);
   }, [state]);
 
   const copy = async () => {
@@ -33,17 +39,17 @@ export function CopyField({ value, label }: Props) {
   };
 
   return (
-    <div className="copy-field">
+    <div className={`copy-field${compact ? " copy-field--compact" : ""}`}>
       <code ref={valueRef} className="copy-field__value mono" aria-label={label}>
         {value}
       </code>
       <button type="button" className="btn btn--sm" onClick={() => void copy()}>
         {state === "copied" ? <IconCheck /> : <IconCopy />}
-        {state === "copied" ? "Copiada" : "Copiar"}
+        {state === "copied" ? t("copy.copied") : t("common.copy")}
       </button>
       {state === "failed" && (
         <span className="form-error copy-field__error" role="alert">
-          No se pudo copiar: el texto queda seleccionado, cópialo a mano.
+          {t("copy.failed")}
         </span>
       )}
     </div>

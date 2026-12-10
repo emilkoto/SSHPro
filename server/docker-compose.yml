@@ -11,11 +11,17 @@ services:
     environment:
       SSHPRO_LISTEN: ":8080"
       SSHPRO_DATA_DIR: /data
-    # Loopback only: put a TLS reverse proxy or the VPN in front of it.
+      SSHPRO_UPDATES_DIR: /data/updates
+    # Loopback by default, for a TLS reverse proxy on the same machine. To
+    # reach it over the VPN, set SSHPRO_PUBLISH in .env to the server's VPN
+    # address (e.g. 10.8.0.1:8080). Never publish it on a public interface.
     ports:
-      - "127.0.0.1:8080:8080"
+      - "${SSHPRO_PUBLISH:-127.0.0.1:8080}:8080"
     volumes:
       - sshpro-data:/data
+      # App updates: copy manifest.json and the artifacts into ./updates (see
+      # README). Read-only; Docker creates the folder if it does not exist.
+      - ./updates:/data/updates:ro
     read_only: true
     cap_drop: [ALL]
     security_opt:

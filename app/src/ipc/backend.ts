@@ -7,7 +7,11 @@ import type {
   Host,
   HostInput,
   Id,
+  ImportSummary,
   Invite,
+  KeyAlgorithm,
+  Language,
+  LocalListing,
   Member,
   RegisterResult,
   Role,
@@ -20,6 +24,8 @@ import type {
   SyncStatus,
   Team,
   TeamGrant,
+  UpdateEvent,
+  UpdateInfo,
   Vault,
 } from "./types";
 
@@ -43,8 +49,40 @@ export interface Backend {
   keyImport(teamId: Id | null): Promise<SshKey | null>;
   keyRename(id: Id, name: string): Promise<SshKey>;
   keyForgetPassphrase(id: Id): Promise<SshKey>;
-  /** Rechaza si algún host usa la clave. */
+  /** Clave pegada como texto. `publicKey` solo hace falta para claves PEM antiguas cifradas. */
+  keyAdd(
+    teamId: Id | null,
+    name: string,
+    privateKey: string,
+    publicKey: string | null,
+  ): Promise<SshKey>;
+  /** Par nuevo; `public_key` viene relleno. RSA tarda unos segundos. */
+  keyGenerate(
+    teamId: Id | null,
+    name: string,
+    algorithm: KeyAlgorithm,
+    passphrase: string | null,
+  ): Promise<SshKey>;
+  /** Añade o cambia la pública de una clave guardada. */
+  keySetPublic(id: Id, publicKey: string): Promise<SshKey>;
+  /** No falla si está en uso: los hosts que la usaban pasan a contraseña. */
   keyDelete(id: Id): Promise<void>;
+
+  /** Mover un host de categoría (arrastrar y soltar); null = raíz. */
+  hostSetCategory(id: Id, categoryId: Id | null): Promise<Host>;
+  /** Copia en el mismo team y categoría, con su contraseña recordada. */
+  hostDuplicate(id: Id, name: string): Promise<Host>;
+  /** Copia el host a otro team (a la raíz), con su clave guardada si la usa. */
+  hostPublish(id: Id, teamId: Id): Promise<Host>;
+
+  /** Abre «Guardar como»; devuelve la ruta o null si se cancela. `teamId` null = todos los teams. */
+  exportVault(teamId: Id | null, password: string): Promise<string | null>;
+  /** Selector de archivo de exportación; null = cancelado. */
+  importPick(): Promise<string | null>;
+  /** Todo entra en un solo team (`teamId` null = personal). */
+  importVault(path: string, teamId: Id | null, password: string): Promise<ImportSummary>;
+  /** Idioma de los mensajes de error y diálogos nativos del núcleo. */
+  appSetLanguage(language: Language): Promise<void>;
 
   /** Devuelve el id de sesión de inmediato; el progreso llega por `onEvent` (puede empezar antes de resolver). */
   sessionOpen(request: SessionRequest, onEvent: (event: SessionEvent) => void): Promise<Id>;
@@ -72,6 +110,21 @@ export interface Backend {
   sftpReadText(sessionId: Id, path: string): Promise<SftpText>;
   /** Crea o sobrescribe, conservando permisos si existía. */
   sftpWriteText(sessionId: Id, path: string, content: string): Promise<void>;
+  /** Como `sftpDownload` pero sin selector: descarga a `localDir`. */
+  sftpDownloadTo(sessionId: Id, remotePaths: string[], localDir: string): Promise<Id[]>;
+
+  // Panel local de la vista dividida: solo lista este equipo (no borra ni renombra).
+  /** Carpeta personal del usuario. */
+  localHome(): Promise<string>;
+  /** `["/"]` en macOS/Linux; las unidades (`"C:\\"`…) en Windows. */
+  localRoots(): Promise<string[]>;
+  /** Carpetas primero, por nombre; incluye archivos ocultos. */
+  localList(path: string): Promise<LocalListing>;
+
+  /** null = al día o sin servidor configurado. Rechaza si el servidor no responde. */
+  updateCheck(): Promise<UpdateInfo | null>;
+  /** Descarga, verifica, instala y reinicia la app: la promesa normalmente no llega a resolverse. */
+  updateInstall(onEvent: (event: UpdateEvent) => void): Promise<void>;
 
   accountGet(): Promise<AccountState>;
   serversSet(servers: string[]): Promise<AccountState>;

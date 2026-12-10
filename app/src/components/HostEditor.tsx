@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { backend, errorMessage, type Category, type Host, type Id, type SshKey } from "../ipc";
+import { t, useLanguage } from "../i18n";
 import { IconDown, IconKey, IconPlus, IconTrash, IconUp } from "../icons";
 import { flattenCategories } from "../tree";
 import {
@@ -78,7 +79,9 @@ export function HostEditor({
     }
   };
 
-  const errors = useMemo(() => validateHostDraft(draft), [draft]);
+  // Los mensajes de validación dependen del idioma.
+  const language = useLanguage();
+  const errors = useMemo(() => validateHostDraft(draft), [draft, language]);
   const shown = showErrors ? errors : { endpointRows: {} as typeof errors.endpointRows };
   const options = useMemo(() => flattenCategories(categories), [categories]);
 
@@ -132,7 +135,10 @@ export function HostEditor({
 
   return (
     <Modal
-      title={(host ? `Editar ${host.name}` : "Nuevo host") + (teamName ? ` · ${teamName}` : "")}
+      title={
+        (host ? t("hostEditor.editTitle", { name: host.name }) : t("hostEditor.newTitle")) +
+        (teamName ? ` · ${teamName}` : "")
+      }
       onClose={onClose}
       width={640}
       footer={
@@ -143,10 +149,10 @@ export function HostEditor({
             </span>
           )}
           <button type="button" className="btn" onClick={onClose}>
-            Cancelar
+            {t("common.cancel")}
           </button>
           <button type="submit" form="host-form" className="btn btn--primary" disabled={saving}>
-            {saving ? "Guardando…" : "Guardar"}
+            {saving ? t("common.saving") : t("common.save")}
           </button>
         </>
       }
@@ -154,7 +160,7 @@ export function HostEditor({
       <form id="host-form" className="form" onSubmit={submit} noValidate>
         <div className="form__grid">
           <label className="field">
-            <span className="field__label">Nombre</span>
+            <span className="field__label">{t("common.name")}</span>
             <input
               value={draft.name}
               onChange={(e) => set("name", e.target.value)}
@@ -166,12 +172,12 @@ export function HostEditor({
             {shown.name && <span className="form-error">{shown.name}</span>}
           </label>
           <label className="field">
-            <span className="field__label">Categoría</span>
+            <span className="field__label">{t("common.category")}</span>
             <select
               value={draft.category_id ?? ""}
               onChange={(e) => set("category_id", e.target.value || null)}
             >
-              <option value="">Sin categoría</option>
+              <option value="">{t("common.noCategory")}</option>
               {options.map(({ category, depth }) => (
                 <option key={category.id} value={category.id}>
                   {"  ".repeat(depth) + category.name}
@@ -180,7 +186,7 @@ export function HostEditor({
             </select>
           </label>
           <label className="field">
-            <span className="field__label">Usuario</span>
+            <span className="field__label">{t("common.username")}</span>
             <input
               value={draft.username}
               onChange={(e) => set("username", e.target.value)}
@@ -196,14 +202,14 @@ export function HostEditor({
 
         <div className="field">
           <span className="field__label" id="auth-label">
-            Autenticación
+            {t("hostEditor.auth")}
           </span>
           <div className="segmented segmented--3" role="radiogroup" aria-labelledby="auth-label">
             {(
               [
-                ["password", "Contraseña"],
-                ["key", "Clave guardada"],
-                ["key_file", "Archivo de este equipo"],
+                ["password", t("common.password")],
+                ["key", t("hostEditor.authKey")],
+                ["key_file", t("hostEditor.authKeyFile")],
               ] as const
             ).map(([value, label]) => (
               <label key={value} className={draft.authType === value ? "is-active" : ""}>
@@ -222,7 +228,7 @@ export function HostEditor({
         {draft.authType === "key" && (
           <div className="field">
             <span className="field__label" id="key-label">
-              Clave
+              {t("hostEditor.key")}
             </span>
             <div className="key-picker">
               <select
@@ -232,9 +238,9 @@ export function HostEditor({
                 onChange={(e) => set("keyId", e.target.value || null)}
               >
                 <option value="">
-                  {keyOptions.length === 0 ? "No hay claves guardadas" : "Selecciona una clave…"}
+                  {keyOptions.length === 0 ? t("hostEditor.noKeys") : t("hostEditor.selectKey")}
                 </option>
-                {keyMissing && <option value={draft.keyId ?? ""}>Clave eliminada</option>}
+                {keyMissing && <option value={draft.keyId ?? ""}>{t("hostEditor.keyDeleted")}</option>}
                 {keyOptions.map((k) => (
                   <option key={k.id} value={k.id}>
                     {keySummary(k)}
@@ -242,18 +248,18 @@ export function HostEditor({
                 ))}
               </select>
               <button type="button" className="btn" onClick={importKey} disabled={importing}>
-                {importing ? "Importando…" : "Importar clave…"}
+                {importing ? t("common.importing") : t("hostEditor.importKey")}
               </button>
             </div>
             {shown.keyId && <span className="form-error">{shown.keyId}</span>}
             {keyMissing && (
-              <span className="form-error">La clave de este host ya no existe. Elige otra.</span>
+              <span className="form-error">{t("hostEditor.keyMissing")}</span>
             )}
             {selectedKey?.encrypted && (
               <span className="muted field__hint">
                 {selectedKey.passphrase_saved
-                  ? "Protegida con passphrase (guardada en el llavero)."
-                  : "Protegida con passphrase: se pedirá al conectar."}
+                  ? t("hostEditor.passphraseSaved")
+                  : t("hostEditor.passphraseAsked")}
               </span>
             )}
           </div>
@@ -262,8 +268,8 @@ export function HostEditor({
         {draft.authType === "key_file" && (
           <label className="field">
             <span className="field__label">
-              Ruta de la clave privada{" "}
-              <span className="muted">— solo vale en este equipo; no se comparte</span>
+              {t("hostEditor.keyPath")}{" "}
+              <span className="muted">{t("hostEditor.keyPathHint")}</span>
             </span>
             <input
               value={draft.keyPath}
@@ -283,29 +289,27 @@ export function HostEditor({
             <IconKey />
             {passwordSaved ? (
               <>
-                <span>Hay un secreto guardado en el llavero del sistema para este host.</span>
+                <span>{t("hostEditor.secretSaved")}</span>
                 <button type="button" className="btn btn--sm" onClick={forget} disabled={forgetting}>
-                  {forgetting ? "Olvidando…" : "Olvidar"}
+                  {forgetting ? t("hostEditor.forgetting") : t("hostEditor.forget")}
                 </button>
               </>
             ) : (
-              <span className="muted">
-                Sin secreto guardado. Se pedirá al conectar y podrás guardarlo en el llavero.
-              </span>
+              <span className="muted">{t("hostEditor.noSecret")}</span>
             )}
           </div>
         )}
 
         <fieldset className="endpoints">
           <legend>
-            Endpoints <span className="muted">— el orden es la prioridad de conexión</span>
+            {t("hostEditor.endpoints")} <span className="muted">{t("hostEditor.endpointsHint")}</span>
           </legend>
           {draft.endpoints.length > 0 && (
             <div className="endpoints__head" aria-hidden="true">
               <span />
-              <span>Etiqueta</span>
-              <span>Dirección</span>
-              <span>Puerto</span>
+              <span>{t("hostEditor.label")}</span>
+              <span>{t("hostEditor.address")}</span>
+              <span>{t("hostEditor.port")}</span>
               <span />
             </div>
           )}
@@ -319,14 +323,14 @@ export function HostEditor({
                     value={ep.label}
                     onChange={(e) => setEndpoint(ep.key, { label: e.target.value })}
                     placeholder="VPN1"
-                    aria-label={`Etiqueta del endpoint ${i + 1}`}
+                    aria-label={t("hostEditor.endpointLabelAria", { n: i + 1 })}
                     autoComplete="off"
                   />
                   <input
                     value={ep.address}
                     onChange={(e) => setEndpoint(ep.key, { address: e.target.value })}
-                    placeholder="10.0.0.5 o host.ejemplo.net"
-                    aria-label={`Dirección del endpoint ${i + 1}`}
+                    placeholder={t("hostEditor.addressPlaceholder")}
+                    aria-label={t("hostEditor.endpointAddressAria", { n: i + 1 })}
                     aria-invalid={Boolean(rowErr?.address)}
                     autoComplete="off"
                     autoCapitalize="off"
@@ -337,7 +341,7 @@ export function HostEditor({
                     value={ep.port}
                     onChange={(e) => setEndpoint(ep.key, { port: e.target.value })}
                     inputMode="numeric"
-                    aria-label={`Puerto del endpoint ${i + 1}`}
+                    aria-label={t("hostEditor.endpointPortAria", { n: i + 1 })}
                     aria-invalid={Boolean(rowErr?.port)}
                     autoComplete="off"
                     className="mono"
@@ -346,8 +350,8 @@ export function HostEditor({
                     <button
                       type="button"
                       className="icon-btn"
-                      aria-label={`Subir endpoint ${i + 1}`}
-                      title="Subir prioridad"
+                      aria-label={t("hostEditor.moveUpAria", { n: i + 1 })}
+                      title={t("hostEditor.moveUp")}
                       disabled={i === 0}
                       onClick={() => moveEndpoint(i, -1)}
                     >
@@ -356,8 +360,8 @@ export function HostEditor({
                     <button
                       type="button"
                       className="icon-btn"
-                      aria-label={`Bajar endpoint ${i + 1}`}
-                      title="Bajar prioridad"
+                      aria-label={t("hostEditor.moveDownAria", { n: i + 1 })}
+                      title={t("hostEditor.moveDown")}
                       disabled={i === draft.endpoints.length - 1}
                       onClick={() => moveEndpoint(i, 1)}
                     >
@@ -366,8 +370,8 @@ export function HostEditor({
                     <button
                       type="button"
                       className="icon-btn icon-btn--danger"
-                      aria-label={`Quitar endpoint ${i + 1}`}
-                      title="Quitar"
+                      aria-label={t("hostEditor.removeAria", { n: i + 1 })}
+                      title={t("common.remove")}
                       onClick={() =>
                         set(
                           "endpoints",
@@ -393,23 +397,23 @@ export function HostEditor({
             className="btn btn--sm btn--ghost"
             onClick={() => set("endpoints", [...draft.endpoints, newEndpointDraft()])}
           >
-            <IconPlus /> Añadir endpoint
+            <IconPlus /> {t("hostEditor.addEndpoint")}
           </button>
         </fieldset>
 
         <label className="field">
           <span className="field__label">
-            Etiquetas <span className="muted">— separadas por comas</span>
+            {t("hostEditor.tags")} <span className="muted">{t("hostEditor.tagsHint")}</span>
           </span>
           <input
             value={draft.tagsText}
             onChange={(e) => set("tagsText", e.target.value)}
-            placeholder="producción, nginx"
+            placeholder={t("hostEditor.tagsPlaceholder")}
             autoComplete="off"
           />
         </label>
         <label className="field">
-          <span className="field__label">Notas</span>
+          <span className="field__label">{t("hostEditor.notes")}</span>
           <textarea
             rows={3}
             value={draft.notes}

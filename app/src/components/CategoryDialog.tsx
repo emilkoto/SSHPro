@@ -1,4 +1,5 @@
 import { useMemo, useState, type FormEvent } from "react";
+import { t } from "../i18n";
 import { backend, errorMessage, type Category, type Id } from "../ipc";
 import { flattenCategories } from "../tree";
 import { Modal } from "./Modal";
@@ -34,7 +35,7 @@ export function CategoryDialog({
     e.preventDefault();
     if (saving) return;
     if (!name.trim()) {
-      setError("El nombre es obligatorio.");
+      setError(t("validation.nameRequired"));
       return;
     }
     setSaving(true);
@@ -54,23 +55,23 @@ export function CategoryDialog({
 
   return (
     <Modal
-      title={category ? "Editar categoría" : "Nueva categoría"}
+      title={category ? t("category.editTitle") : t("category.newTitle")}
       onClose={onClose}
       width={400}
       footer={
         <>
           <button type="button" className="btn" onClick={onClose}>
-            Cancelar
+            {t("common.cancel")}
           </button>
           <button type="submit" form="category-form" className="btn btn--primary" disabled={saving}>
-            Guardar
+            {t("common.save")}
           </button>
         </>
       }
     >
       <form id="category-form" className="form" onSubmit={submit} noValidate>
         <label className="field">
-          <span className="field__label">Nombre</span>
+          <span className="field__label">{t("common.name")}</span>
           <input
             value={name}
             onChange={(e) => {
@@ -87,9 +88,9 @@ export function CategoryDialog({
           )}
         </label>
         <label className="field">
-          <span className="field__label">Dentro de</span>
+          <span className="field__label">{t("category.parent")}</span>
           <select value={parentId ?? ""} onChange={(e) => setParentId(e.target.value || null)}>
-            <option value="">Nivel superior</option>
+            <option value="">{t("category.topLevel")}</option>
             {options.map(({ category: c, depth }) => (
               <option key={c.id} value={c.id}>
                 {"  ".repeat(depth) + c.name}

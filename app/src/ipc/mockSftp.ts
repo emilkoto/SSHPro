@@ -8,6 +8,11 @@
 //   ~/logo.png, ~/sshpro-agent → binarios: `sftp_read_text` falla
 //   ~/copias/*.tar.gz          → 1,2 GB: descarga larga, para probar cancelar y la cola
 //   subir algo cuyo nombre contenga «error» o «fallo» → la transferencia falla a medias
+//
+// Las rutas locales que existen en el disco simulado (mockLocal.ts) suben con su tamaño y su
+// contenido; `sftp_download_to` deja lo descargado en ese disco.
+import { t } from "../i18n";
+import { mockLocal, type LocalNode } from "./mockLocal";
 import { sleep, uuid } from "./mockUtil";
 import type { FileEntry, FileKind, Id, SessionEvent, SftpListing, SftpText, Transfer } from "./types";
 
@@ -40,6 +45,7 @@ export type MockSftp = {
   upload(localPaths: string[], remoteDir: string): Promise<Id[]>;
   pickUpload(remoteDir: string): Promise<Id[]>;
   download(remotePaths: string[]): Promise<Id[]>;
+  downloadTo(remotePaths: string[], localDir: string): Promise<Id[]>;
   cancel(transferId: Id): Promise<void>;
   readText(path: string): Promise<SftpText>;
   writeText(path: string, content: string): Promise<void>;
@@ -221,6 +227,13 @@ function buildTree(user: string): Node {
   ]);
 }
 
+/** Copia de un nodo del disco local simulado, tal como queda en el servidor al subirlo. */
+function fromLocal(local: LocalNode): Node {
+  return local.kind === "dir"
+    ? dir(local.name, [...(local.children?.values() ?? [])].map(fromLocal), { modified: now() })
+    : { name: local.name, kind: "file", size: local.size, modified: now(), permissions: 0o644, binary: true };
+}
+
 function hash(text: string): number {
   let h = 2166136261;
   for (const ch of text) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
@@ -288,8 +301,8 @@ export function createMockSftp(user: string, emit: (e: SessionEvent) => void): M
   function locate(path: string): { parent: Node; node: Node | undefined; readonly: boolean; name: string } {
     const dirPath = parentOf(path);
     const found = lookup(dirPath);
-    if (!found || found.node.kind !== "dir") throw `No existe la carpeta ${dirPath}`;
-    if (found.node.denied) throw `Permiso denegado: ${dirPath}`;
+    if (!found || found.node.kind !== "dir") throw t("mock.noSuchFolder", { path: dirPath });
+    if (found.node.denied) throw t("mock.permissionDenied", { path: dirPath });
     const name = baseName(path);
     return { parent: found.node, node: found.node.children?.get(name), readonly: found.readonly, name };
   }
@@ -336,15 +349,15 @@ export function createMockSftp(user: string, emit: (e: SessionEvent) => void): M
       push(job.transfer);
     }
     for (const job of running) {
-      const t = job.transfer;
+      const tr = job.transfer;
       // Velocidad irregular, como una red de verdad.
-      t.transferred = Math.min(t.total, t.transferred + Math.round(job.rate * (0.6 + Math.random() * 0.8)));
-      if (job.failAt !== null && t.transferred >= t.total * job.failAt) {
-        finish(job, "error", `Permiso denegado: ${t.remote_path}`);
-      } else if (t.transferred >= t.total) {
+      tr.transferred = Math.min(tr.total, tr.transferred + Math.round(job.rate * (0.6 + Math.random() * 0.8)));
+      if (job.failAt !== null && tr.transferred >= tr.total * job.failAt) {
+        finish(job, "error", t("mock.permissionDenied", { path: tr.remote_path }));
+      } else if (tr.transferred >= tr.total) {
         finish(job, "done");
       } else {
-        push(t);
+        push(tr);
       }
     }
     if (jobs.length === 0) {
@@ -365,8 +378,14 @@ export function createMockSftp(user: string, emit: (e: SessionEvent) => void): M
 
   function startUpload(localPath: string, remoteDir: string): Id {
     const name = localPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "archivo";
-    const isDir = !/\.[^./\\]+$/.test(name); // sin extensión: se trata como carpeta
-    const total = isDir ? (20 + (hash(name) % 60)) * MB : Math.max(2048, (hash(name) % (36 * MB)) + 300_000);
+    // Si la ruta está en el disco local simulado se sube tal cual; si no, se inventa.
+    const local = mockLocal.stat(localPath);
+    const isDir = local ? local.node.kind === "dir" : !/\.[^./\\]+$/.test(name); // sin extensión: carpeta
+    const total = local
+      ? Math.max(1, local.total)
+      : isDir
+        ? (20 + (hash(name) % 60)) * MB
+        : Math.max(2048, (hash(name) % (36 * MB)) + 300_000);
     const remotePath = join(remoteDir, name);
     const failing = /error|fallo/i.test(name);
     return enqueue({
@@ -386,19 +405,58 @@ export function createMockSftp(user: string, emit: (e: SessionEvent) => void): M
       onDone: () => {
         const target = lookup(remoteDir);
         if (!target || target.node.kind !== "dir") return;
-        const node: Node = isDir
-          ? dir(name, [blob("contenido.bin", total)], { modified: now() })
+        const node: Node = local
+          ? { ...fromLocal(local.node), name }
+          : isDir
+            ? dir(name, [blob("contenido.bin", total)], { modified: now() })
           : { name, kind: "file", size: total, modified: now(), permissions: 0o644, binary: true };
         target.node.children?.set(name, node); // las subidas sobrescriben
       },
     });
   }
 
+  /** Descargas a una carpeta del disco local simulado: nunca pisan (añaden « (1)»). */
+  function startDownloads(remotePaths: string[], localDir: string): Id[] {
+    // Primero se valida todo: o empiezan todas las transferencias o ninguna.
+    const sources = remotePaths.map((remote) => {
+      const p = canonical(remote);
+      const found = lookup(p);
+      if (!found) throw t("mock.noSuchPath", { path: p });
+      if (found.node.denied) throw t("mock.permissionDenied", { path: p });
+      return { p, node: found.node };
+    });
+    mockLocal.reserve(localDir, "x"); // la carpeta de destino existe y se puede escribir
+    return sources.map(({ p, node }) => {
+      const name = baseName(p);
+      const total = Math.max(1, totalSize(node));
+      const localPath = mockLocal.reserve(localDir, name);
+      const kind = node.kind === "dir" ? "dir" : "file";
+      // El nombre queda ocupado desde ya: dos descargas iguales seguidas no chocan.
+      mockLocal.put(localPath, kind, 0);
+      return enqueue({
+        transfer: {
+          id: uuid(),
+          direction: "download",
+          name,
+          local_path: localPath,
+          remote_path: p,
+          state: "queued",
+          transferred: 0,
+          total,
+          error: null,
+        },
+        rate: rateFor(name),
+        failAt: null,
+        onDone: () => mockLocal.put(localPath, kind, total),
+      });
+    });
+  }
+
   function writableDir(remoteDir: string): string {
     const path = canonical(remoteDir);
     const found = lookup(path);
-    if (!found || found.node.kind !== "dir") throw `No existe la carpeta ${path}`;
-    if (found.node.denied || found.readonly) throw `Permiso denegado: ${path}`;
+    if (!found || found.node.kind !== "dir") throw t("mock.noSuchFolder", { path });
+    if (found.node.denied || found.readonly) throw t("mock.permissionDenied", { path });
     return found.real;
   }
 
@@ -409,9 +467,9 @@ export function createMockSftp(user: string, emit: (e: SessionEvent) => void): M
       await sleep(140 + Math.random() * 160);
       const p = canonical(path);
       const found = lookup(p);
-      if (!found) throw `No existe ${p}`;
-      if (found.node.kind !== "dir") throw `${p} no es una carpeta`;
-      if (found.node.denied) throw `Permiso denegado: ${p}`;
+      if (!found) throw t("mock.noSuchPath", { path: p });
+      if (found.node.kind !== "dir") throw t("mock.notAFolder", { path: p });
+      if (found.node.denied) throw t("mock.permissionDenied", { path: p });
       const entries = [...(found.node.children?.values() ?? [])]
         .map((n) => entry(found.real, n))
         .sort(
@@ -425,9 +483,9 @@ export function createMockSftp(user: string, emit: (e: SessionEvent) => void): M
       await sleep(120);
       const p = canonical(path);
       const { parent, node, readonly, name } = locate(p);
-      if (!name || name.includes("/")) throw "Nombre de carpeta no válido";
-      if (readonly) throw `Permiso denegado: ${p}`;
-      if (node) throw `Ya existe ${p}`;
+      if (!name || name.includes("/")) throw t("mock.folderNameInvalid");
+      if (readonly) throw t("mock.permissionDenied", { path: p });
+      if (node) throw t("mock.alreadyExists", { path: p });
       parent.children?.set(name, dir(name, [], { modified: now() }));
     },
 
@@ -436,11 +494,11 @@ export function createMockSftp(user: string, emit: (e: SessionEvent) => void): M
       const src = canonical(from);
       const dst = canonical(to);
       const a = locate(src);
-      if (!a.node) throw `No existe ${src}`;
+      if (!a.node) throw t("mock.noSuchPath", { path: src });
       const b = locate(dst);
-      if (a.readonly || b.readonly) throw `Permiso denegado: ${a.readonly ? src : dst}`;
-      if (b.node) throw `Ya existe ${dst}`;
-      if (dst === src || dst.startsWith(src + "/")) throw "No se puede mover una carpeta dentro de sí misma";
+      if (a.readonly || b.readonly) throw t("mock.permissionDenied", { path: a.readonly ? src : dst });
+      if (b.node) throw t("mock.alreadyExists", { path: dst });
+      if (dst === src || dst.startsWith(src + "/")) throw t("mock.moveIntoItself");
       a.parent.children?.delete(a.name);
       a.node.name = b.name;
       b.parent.children?.set(b.name, a.node);
@@ -449,10 +507,10 @@ export function createMockSftp(user: string, emit: (e: SessionEvent) => void): M
     async remove(path) {
       await sleep(160);
       const p = canonical(path);
-      if (p === "/") throw "Permiso denegado: /";
+      if (p === "/") throw t("mock.permissionDenied", { path: "/" });
       const { parent, node, readonly, name } = locate(p);
-      if (!node) throw `No existe ${p}`;
-      if (readonly || node.denied) throw `Permiso denegado: ${p}`;
+      if (!node) throw t("mock.noSuchPath", { path: p });
+      if (readonly || node.denied) throw t("mock.permissionDenied", { path: p });
       parent.children?.delete(name);
     },
 
@@ -473,28 +531,11 @@ export function createMockSftp(user: string, emit: (e: SessionEvent) => void): M
 
     async download(remotePaths) {
       await sleep(250); // el selector de carpeta de destino
-      return remotePaths.map((remote) => {
-        const p = canonical(remote);
-        const found = lookup(p);
-        if (!found) throw `No existe ${p}`;
-        if (found.node.denied) throw `Permiso denegado: ${p}`;
-        const name = baseName(p);
-        return enqueue({
-          transfer: {
-            id: uuid(),
-            direction: "download",
-            name,
-            local_path: `/Users/simulado/Descargas/${name}`,
-            remote_path: p,
-            state: "queued",
-            transferred: 0,
-            total: Math.max(1, totalSize(found.node)),
-            error: null,
-          },
-          rate: rateFor(name),
-          failAt: null,
-        });
-      });
+      return startDownloads(remotePaths, mockLocal.downloads());
+    },
+
+    async downloadTo(remotePaths, localDir) {
+      return startDownloads(remotePaths, localDir);
     },
 
     async cancel(transferId) {
@@ -506,11 +547,11 @@ export function createMockSftp(user: string, emit: (e: SessionEvent) => void): M
       await sleep(180 + Math.random() * 150);
       const p = canonical(path);
       const found = lookup(p);
-      if (!found) throw `No existe ${p}`;
+      if (!found) throw t("mock.noSuchPath", { path: p });
       const n = found.node;
-      if (n.kind === "dir") throw `${p} es una carpeta`;
-      if (n.size > MAX_TEXT) throw `El archivo pasa de 2 MiB (${(n.size / MB).toFixed(1)} MiB): descárgalo para verlo`;
-      if (n.binary || n.content === undefined) throw "El archivo no es texto UTF-8";
+      if (n.kind === "dir") throw t("mock.isAFolder", { path: p });
+      if (n.size > MAX_TEXT) throw t("mock.fileTooLarge", { size: (n.size / MB).toFixed(1) });
+      if (n.binary || n.content === undefined) throw t("mock.notUtf8");
       return { content: n.content, size: n.size, modified: n.modified };
     },
 
@@ -518,8 +559,8 @@ export function createMockSftp(user: string, emit: (e: SessionEvent) => void): M
       await sleep(250 + Math.random() * 200);
       const p = canonical(path);
       const { parent, node, readonly, name } = locate(p);
-      if (readonly) throw `Permiso denegado: ${p}`;
-      if (node && node.kind === "dir") throw `${p} es una carpeta`;
+      if (readonly) throw t("mock.permissionDenied", { path: p });
+      if (node && node.kind === "dir") throw t("mock.isAFolder", { path: p });
       // Si es un enlace, se escribe en su destino.
       const target = node?.kind === "symlink" ? lookup(p)?.node : node;
       if (target) {

@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Backend } from "./backend";
 import { listen } from "@tauri-apps/api/event";
-import type { SessionEvent, SyncStatus } from "./types";
+import type { SessionEvent, SyncStatus, UpdateEvent } from "./types";
 
 // Las claves de argumentos se envían exactamente como en docs/ipc.md (snake_case).
 export const tauriBackend: Backend = {
@@ -18,7 +18,21 @@ export const tauriBackend: Backend = {
   keyImport: (team_id) => invoke("key_import", { team_id }),
   keyRename: (id, name) => invoke("key_rename", { id, name }),
   keyForgetPassphrase: (id) => invoke("key_forget_passphrase", { id }),
+  keyAdd: (team_id, name, private_key, public_key) =>
+    invoke("key_add", { team_id, name, private_key, public_key }),
+  keyGenerate: (team_id, name, algorithm, passphrase) =>
+    invoke("key_generate", { team_id, name, algorithm, passphrase }),
+  keySetPublic: (id, public_key) => invoke("key_set_public", { id, public_key }),
   keyDelete: (id) => invoke("key_delete", { id }),
+
+  hostSetCategory: (id, category_id) => invoke("host_set_category", { id, category_id }),
+  hostDuplicate: (id, name) => invoke("host_duplicate", { id, name }),
+  hostPublish: (id, team_id) => invoke("host_publish", { id, team_id }),
+
+  exportVault: (team_id, password) => invoke("export_vault", { team_id, password }),
+  importPick: () => invoke("import_pick"),
+  importVault: (path, team_id, password) => invoke("import_vault", { path, team_id, password }),
+  appSetLanguage: (language) => invoke("app_set_language", { language }),
 
   sessionOpen: (request, onEvent) => {
     const channel = new Channel<SessionEvent>();
@@ -47,6 +61,19 @@ export const tauriBackend: Backend = {
   sftpReadText: (session_id, path) => invoke("sftp_read_text", { session_id, path }),
   sftpWriteText: (session_id, path, content) =>
     invoke("sftp_write_text", { session_id, path, content }),
+  sftpDownloadTo: (session_id, remote_paths, local_dir) =>
+    invoke("sftp_download_to", { session_id, remote_paths, local_dir }),
+
+  localHome: () => invoke("local_home"),
+  localRoots: () => invoke("local_roots"),
+  localList: (path) => invoke("local_list", { path }),
+
+  updateCheck: () => invoke("update_check"),
+  updateInstall: (onEvent) => {
+    const channel = new Channel<UpdateEvent>();
+    channel.onmessage = onEvent;
+    return invoke("update_install", { on_event: channel });
+  },
 
   accountGet: () => invoke("account_get"),
   serversSet: (servers) => invoke("servers_set", { servers }),

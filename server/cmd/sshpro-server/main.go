@@ -50,9 +50,12 @@ func run(log *slog.Logger) error {
 		Handler: httpapi.NewRouter(httpapi.Deps{
 			Log: log, Version: version, Store: st,
 			Pepper: cfg.Pepper, BootstrapToken: cfg.BootstrapToken, TrustProxy: cfg.TrustProxy,
+			UpdatesDir: cfg.UpdatesDir,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
-		// Generous enough for a rotate-key upload on a slow link.
+		// Generous enough for a rotate-key upload on a slow link. App update
+		// downloads outlive WriteTimeout on purpose: that handler moves the
+		// write deadline forward as it makes progress.
 		ReadTimeout:    120 * time.Second,
 		WriteTimeout:   120 * time.Second,
 		IdleTimeout:    120 * time.Second,
@@ -71,7 +74,7 @@ func run(log *slog.Logger) error {
 
 	serveErr := make(chan error, 1)
 	go func() {
-		log.Info("listening", "addr", cfg.Listen, "tls", cfg.TLS(), "version", version)
+		log.Info("listening", "addr", cfg.Listen, "tls", cfg.TLS(), "version", version, "updates_dir", cfg.UpdatesDir)
 		if cfg.TLS() {
 			serveErr <- srv.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey)
 		} else {

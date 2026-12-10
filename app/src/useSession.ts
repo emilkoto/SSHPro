@@ -11,6 +11,7 @@ import {
   type SessionKind,
   type SessionStage,
 } from "./ipc";
+import { t } from "./i18n";
 
 export type TabState = "connecting" | "attention" | "connected" | "closed";
 export type Closed = { reason: string | null; exit_status: number | null };
@@ -33,13 +34,13 @@ const ignore = () => {};
 export function stageText(stage: SessionStage | null, label: string | null): string {
   switch (stage) {
     case "probing":
-      return "Buscando un endpoint alcanzable…";
+      return t("session.stage.probing");
     case "connecting":
-      return label ? `Conectando por ${label}…` : "Conectando…";
+      return label ? t("session.stage.connectingVia", { label }) : t("session.stage.connecting");
     case "authenticating":
-      return "Autenticando…";
+      return t("session.stage.authenticating");
     default:
-      return "Iniciando sesión…";
+      return t("session.stage.starting");
   }
 }
 
@@ -135,7 +136,7 @@ export function useSession({ hostId, endpointId, kind, size, onEvent, onAttempt,
 
     cancelRef.current = () => {
       closeSession();
-      finish({ reason: "Conexión cancelada.", exit_status: null });
+      finish({ reason: t("session.cancelled"), exit_status: null });
     };
 
     return () => {

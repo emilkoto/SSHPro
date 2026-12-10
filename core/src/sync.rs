@@ -20,10 +20,12 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::error::{CoreError, Result};
+use crate::i18n::tr;
 use crate::model::{AccountState, AdminUser, Member, Role, SyncState, SyncStatus, Team, TeamGrant};
 use crate::remote::{self, b64, Client, Method};
 use crate::secrets::{Secret, SecretStore};
 use crate::store::{AccountInfo, Store};
+use crate::trf;
 
 pub const MIN_PASSWORD_CHARS: usize = 10;
 
@@ -206,7 +208,11 @@ impl SyncEngine {
         let mut candidates = self.store.servers();
         if candidates.is_empty() {
             return Err(CoreError::Invalid(
-                "Configura primero la URL del servidor".into(),
+                tr(
+                    "Configura primero la URL del servidor",
+                    "Set the server URL first",
+                )
+                .into(),
             ));
         }
         if let Some(last) = self.store.last_server() {
@@ -223,7 +229,9 @@ impl SyncEngine {
                 return Ok(candidate);
             }
         }
-        Err(CoreError::Network("ningún servidor responde".into()))
+        Err(CoreError::Network(
+            tr("ningún servidor responde", "no server is responding").into(),
+        ))
     }
 
     // ----- session -------------------------------------------------------
@@ -325,7 +333,9 @@ impl SyncEngine {
         let email = check_email(email)?;
         check_password(password)?;
         if self.store.account().is_some() {
-            return Err(CoreError::Invalid("Ya hay una sesión iniciada".into()));
+            return Err(CoreError::Invalid(
+                tr("Ya hay una sesión iniciada", "You are already signed in").into(),
+            ));
         }
         let mut session = self.session.lock().await;
         let base = self.base(&mut session).await?;
@@ -387,7 +397,9 @@ impl SyncEngine {
     pub async fn login(&self, email: &str, password: &str) -> Result<AccountState> {
         let email = check_email(email)?;
         if password.is_empty() {
-            return Err(CoreError::Invalid("Escribe la contraseña".into()));
+            return Err(CoreError::Invalid(
+                tr("Escribe la contraseña", "Enter the password").into(),
+            ));
         }
         let mut session = self.session.lock().await;
         let base = self.base(&mut session).await?;
@@ -407,7 +419,11 @@ impl SyncEngine {
         let (auth_key, kek) = blocking(move || {
             let master = MasterKey::derive(&password, &params).map_err(|_| {
                 CoreError::Crypto(
-                    "el servidor pide parámetros de derivación de clave no admitidos".into(),
+                    tr(
+                        "el servidor pide parámetros de derivación de clave no admitidos",
+                        "the server asks for unsupported key-derivation parameters",
+                    )
+                    .into(),
                 )
             })?;
             Ok((b64::encode(master.auth_key().as_ref()), master.kek()))
@@ -443,7 +459,11 @@ impl SyncEngine {
                 .store
                 .adopt_account(&opened.account, keypair, opened.device_id),
             None => Err(CoreError::Crypto(
-                "la clave de la cuenta no coincide con la contraseña".into(),
+                tr(
+                    "la clave de la cuenta no coincide con la contraseña",
+                    "the account key does not match the password",
+                )
+                .into(),
             )),
         };
         if let Err(e) = adopted {
@@ -476,8 +496,9 @@ impl SyncEngine {
         }
         let pending = self.store.pending_count();
         if pending > 0 && !force {
-            return Err(CoreError::Invalid(format!(
-                "Hay {pending} cambios sin subir al servidor. Si cierras sesión ahora se perderán."
+            return Err(CoreError::Invalid(trf!(
+                "Hay {pending} cambios sin subir al servidor. Si cierras sesión ahora se perderán.",
+                "There are {pending} changes not yet uploaded to the server. If you sign out now they will be lost."
             )));
         }
         // Wait for a running cycle so it cannot write after the wipe.
@@ -515,7 +536,11 @@ impl SyncEngine {
         check_password(new)?;
         if current == new {
             return Err(CoreError::Invalid(
-                "La contraseña nueva debe ser distinta de la temporal".into(),
+                tr(
+                    "La contraseña nueva debe ser distinta de la temporal",
+                    "The new password must be different from the temporary one",
+                )
+                .into(),
             ));
         }
         let account = self.store.account().ok_or(CoreError::NotSignedIn)?;
@@ -572,9 +597,13 @@ impl SyncEngine {
             .authed(Method::POST, "/v1/me/rekey", Some(&body))
             .await
             .map_err(|e| match e {
-                CoreError::Server { status: 401, .. } => {
-                    CoreError::Invalid("La contraseña temporal no es correcta".into())
-                }
+                CoreError::Server { status: 401, .. } => CoreError::Invalid(
+                    tr(
+                        "La contraseña temporal no es correcta",
+                        "The temporary password is wrong",
+                    )
+                    .into(),
+                ),
                 other => other,
             })?;
         self.store
@@ -714,7 +743,11 @@ impl SyncEngine {
     pub async fn remove_member(&self, team_id: Uuid, user_id: Uuid) -> Result<()> {
         if self.store.identity()?.user_id == user_id {
             return Err(CoreError::Invalid(
-                "No puedes quitarte a ti mismo del team".into(),
+                tr(
+                    "No puedes quitarte a ti mismo del team",
+                    "You cannot remove yourself from the team",
+                )
+                .into(),
             ));
         }
         let path = format!("/v1/teams/{team_id}/rotate-key");
@@ -786,7 +819,11 @@ impl SyncEngine {
     pub async fn create_team(&self, name: &str) -> Result<Team> {
         if name.trim().is_empty() {
             return Err(CoreError::Invalid(
-                "El nombre del team no puede estar vacío".into(),
+                tr(
+                    "El nombre del team no puede estar vacío",
+                    "The team name cannot be empty",
+                )
+                .into(),
             ));
         }
         let (id, wrapped) = self.store.new_team_material()?;
@@ -897,7 +934,13 @@ impl SyncEngine {
             return Ok(());
         }
         if self.store.account().is_some_and(|a| a.must_change_password) {
-            let e = CoreError::Invalid("Antes tienes que elegir tu contraseña".into());
+            let e = CoreError::Invalid(
+                tr(
+                    "Antes tienes que elegir tu contraseña",
+                    "You have to choose your password first",
+                )
+                .into(),
+            );
             self.set_status(SyncState::Error, Some(e.to_string()));
             return Err(e);
         }
@@ -1052,9 +1095,15 @@ fn admin_user(u: remote::WireAdminUser) -> Result<AdminUser> {
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|_| CoreError::Crypto("la derivación de clave se interrumpió".into()))?
+    tokio::task::spawn_blocking(work).await.map_err(|_| {
+        CoreError::Crypto(
+            tr(
+                "la derivación de clave se interrumpió",
+                "the key derivation was interrupted",
+            )
+            .into(),
+        )
+    })?
 }
 
 fn member(m: remote::WireMember) -> Result<Member> {
@@ -1068,9 +1117,15 @@ fn member(m: remote::WireMember) -> Result<Member> {
 }
 
 fn public_key_array(bytes: &[u8]) -> Result<[u8; 32]> {
-    bytes
-        .try_into()
-        .map_err(|_| CoreError::Crypto("clave pública con formato incorrecto".into()))
+    bytes.try_into().map_err(|_| {
+        CoreError::Crypto(
+            tr(
+                "clave pública con formato incorrecto",
+                "malformed public key",
+            )
+            .into(),
+        )
+    })
 }
 
 fn check_email(email: &str) -> Result<String> {
@@ -1080,15 +1135,18 @@ fn check_email(email: &str) -> Result<String> {
         .is_some_and(|(user, domain)| !user.is_empty() && domain.contains('.'))
         && !email.chars().any(char::is_whitespace);
     if !valid {
-        return Err(CoreError::Invalid("El correo no es válido".into()));
+        return Err(CoreError::Invalid(
+            tr("El correo no es válido", "The email is not valid").into(),
+        ));
     }
     Ok(email)
 }
 
 fn check_password(password: &str) -> Result<()> {
     if password.chars().count() < MIN_PASSWORD_CHARS {
-        return Err(CoreError::Invalid(format!(
-            "La contraseña debe tener al menos {MIN_PASSWORD_CHARS} caracteres"
+        return Err(CoreError::Invalid(trf!(
+            "La contraseña debe tener al menos {MIN_PASSWORD_CHARS} caracteres",
+            "The password must be at least {MIN_PASSWORD_CHARS} characters long"
         )));
     }
     Ok(())

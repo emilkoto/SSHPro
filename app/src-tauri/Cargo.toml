@@ -26,3 +26,4 @@ serde_json = "1"
 sshpro-core = { path = "../../core" }
 uuid = { version = "1.29.3", features = ["serde"] }
 tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"

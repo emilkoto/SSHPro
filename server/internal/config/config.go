@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -29,8 +30,12 @@ type Config struct {
 	// TLSCert and TLSKey, when both set, make the server speak HTTPS itself.
 	TLSCert string
 	TLSKey  string
-	// TrustProxy makes the rate limiter honour X-Forwarded-For.
+	// TrustProxy makes the rate limiter honour X-Forwarded-For, and update
+	// URLs honour X-Forwarded-Proto.
 	TrustProxy bool
+	// UpdatesDir holds the app update manifest and artifacts. It is only
+	// read, and may not exist.
+	UpdatesDir string
 }
 
 // FromEnv reads SSHPRO_* variables, applying defaults.
@@ -47,6 +52,13 @@ func FromEnv() (Config, error) {
 	}
 	if cfg.DataDir == "" {
 		return Config{}, errors.New("SSHPRO_DATA_DIR must not be empty")
+	}
+
+	// Set but empty means the default too: Compose passes unset variables
+	// through as empty strings.
+	cfg.UpdatesDir = os.Getenv("SSHPRO_UPDATES_DIR")
+	if cfg.UpdatesDir == "" {
+		cfg.UpdatesDir = filepath.Join(cfg.DataDir, "updates")
 	}
 
 	pepper, err := loadPepper()
