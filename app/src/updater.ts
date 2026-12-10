@@ -1,4 +1,4 @@
-// Actualizaciones de la app (docs/ipc.md, «Actualizaciones de la app»): comprobación automática
+// Actualizaciones de la app (docs/ipc.md, «App updates»): comprobación automática
 // al arrancar y cada 6 horas, comprobación manual e instalación con su avance.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { backend, errorMessage, type UpdateInfo } from "./ipc";

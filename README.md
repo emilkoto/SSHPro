@@ -46,7 +46,7 @@ The server is **zero-knowledge**: the app encrypts everything before sending it 
 | Encryption | XChaCha20-Poly1305 |
 | Remembered passwords | In the system keychain; never synced |
 
-The details are in [docs/crypto.md](docs/crypto.md) and [docs/sync.md](docs/sync.md) (in Spanish).
+The details are in [docs/crypto.md](docs/crypto.md) and [docs/sync.md](docs/sync.md).
 
 ## Install
 
@@ -72,7 +72,7 @@ cp .env.example .env      # fill in SSHPRO_PEPPER and SSHPRO_BOOTSTRAP_TOKEN
 docker compose up -d --build
 ```
 
-The full guide (HTTPS, first user, backups, app updates) is in [server/README.md](server/README.md) (in Spanish).
+The full guide (HTTPS, first user, backups, app updates) is in [server/README.md](server/README.md).
 
 ## Shortcuts
 
@@ -128,4 +128,4 @@ cd app && npm run tauri build -- --target universal-apple-darwin --bundles app,d
 
 The Windows script needs, once, `rustup target add x86_64-pc-windows-msvc`, `brew install llvm lld`, `cargo install --locked cargo-xwin` and Docker Desktop running (the installer is packed by `makensis` inside a container). Running it accepts the licence of the Microsoft SDK that `cargo-xwin` downloads.
 
-The project plan and its phases are in [PLAN.md](PLAN.md) (in Spanish).
+The project plan and its phases are in [PLAN.md](PLAN.md).

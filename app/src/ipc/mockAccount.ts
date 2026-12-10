@@ -1,4 +1,4 @@
-// Parte simulada de «Cuenta, teams y sincronización» y «Administración de usuarios» (docs/ipc.md).
+// Parte simulada de «Account, teams and sync» y «User administration» (docs/ipc.md).
 // Reglas de la simulación:
 //   · el «servidor» vive en memoria: usuarios y teams compartidos sobreviven a cerrar sesión,
 //     no a recargar la página;

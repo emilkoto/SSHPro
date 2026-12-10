@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the signed update packages of the current version and lays them out
-# as the backend serves them (server/README.md, "Actualizaciones de la app").
+# as the backend serves them (server/README.md, "App updates").
 #
 #   scripts/make-update.sh [--notes "Qué cambia"] [--only macos|windows]
 #

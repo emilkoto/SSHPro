@@ -1,173 +1,173 @@
-# Especificación de cifrado — v1
+# Encryption specification — v1
 
-Objetivo: el backend almacena y sincroniza datos que **no puede leer**. Quien obtenga una copia completa de la base de datos del servidor no obtiene hosts, direcciones ni claves SSH.
+Goal: the backend stores and syncs data it **cannot read**. Whoever obtains a full copy of the server database gets no hosts, addresses or SSH keys.
 
-Todas las cadenas de contexto llevan el prefijo `sshpro/v1/`. Cambiar cualquier primitiva implica una versión nueva (`v2`), nunca modificar `v1`.
+All context strings carry the prefix `sshpro/v1/`. Changing any primitive means a new version (`v2`), never modifying `v1`.
 
-## 1. Primitivas
+## 1. Primitives
 
-| Uso | Algoritmo | Crate Rust |
+| Use | Algorithm | Rust crate |
 |---|---|---|
-| Derivación desde contraseña | Argon2id, m = 64 MiB, t = 3, p = 4, salida 32 bytes | `argon2` |
-| Separación de claves | HKDF-SHA256 | `hkdf`, `sha2` |
-| Cifrado simétrico | XChaCha20-Poly1305, nonce aleatorio de 24 bytes | `chacha20poly1305` |
-| Envoltura de claves para un usuario | Sealed box X25519 (compatible con `crypto_box_seal` de libsodium) | `crypto_box` |
-| Aleatoriedad | CSPRNG del sistema | `rand` (`OsRng`) |
-| Borrado de memoria | — | `zeroize` |
+| Derivation from password | Argon2id, m = 64 MiB, t = 3, p = 4, 32-byte output | `argon2` |
+| Key separation | HKDF-SHA256 | `hkdf`, `sha2` |
+| Symmetric encryption | XChaCha20-Poly1305, random 24-byte nonce | `chacha20poly1305` |
+| Key wrapping for a user | X25519 sealed box (compatible with libsodium's `crypto_box_seal`) | `crypto_box` |
+| Randomness | System CSPRNG | `rand` (`OsRng`) |
+| Memory wiping | — | `zeroize` |
 
-Los parámetros de Argon2id se guardan por usuario, de modo que se pueden endurecer en el futuro sin romper cuentas existentes.
+The Argon2id parameters are stored per user, so they can be hardened in the future without breaking existing accounts.
 
-Como el servidor no es de confianza, **el cliente rechaza parámetros débiles**: memoria entre 19 MiB y 1 GiB, entre 2 y 16 iteraciones, paralelismo entre 1 y 16, salt de 16 a 64 bytes. Sin esto, un servidor comprometido podría pedir una derivación barata y atacar por fuerza bruta la clave de autenticación.
+Since the server is not trusted, **the client rejects weak parameters**: memory between 19 MiB and 1 GiB, between 2 and 16 iterations, parallelism between 1 and 16, salt of 16 to 64 bytes. Without this, a compromised server could request a cheap derivation and brute-force the authentication key.
 
-La contraseña se normaliza a Unicode NFKC antes de derivar, para que la misma contraseña con tildes o «ñ» dé la misma clave en macOS y en Windows.
+The password is normalized to Unicode NFKC before deriving, so that the same password with accents or "ñ" yields the same key on macOS and on Windows.
 
-## 2. Jerarquía de claves
+## 2. Key hierarchy
 
 ```
-contraseña + salt (16 bytes, por usuario)
+password + salt (16 bytes, per user)
       │ Argon2id
       ▼
-   clave maestra (MK, 32 bytes) ── nunca sale del dispositivo
+   master key (MK, 32 bytes) ── never leaves the device
       │ HKDF
-      ├─ info "sshpro/v1/auth" ─► clave de autenticación (AK) ─► se envía al servidor en el login
-      └─ info "sshpro/v1/kek"  ─► clave de cifrado (KEK)      ─► cifra la clave privada del usuario
+      ├─ info "sshpro/v1/auth" ─► authentication key (AK) ─► sent to the server at login
+      └─ info "sshpro/v1/kek"  ─► encryption key (KEK)    ─► encrypts the user's private key
 
-par X25519 del usuario
-      ├─ pública: en claro en el servidor
-      └─ privada: cifrada con KEK (y otra copia con la clave de recuperación)
+user's X25519 pair
+      ├─ public: in the clear on the server
+      └─ private: encrypted with KEK (and another copy with the recovery key)
 
-clave de team (TK, 32 bytes aleatorios, versionada)
-      └─ envuelta (sealed box) con la clave pública de cada miembro
+team key (TK, 32 random bytes, versioned)
+      └─ wrapped (sealed box) with each member's public key
 
-elementos (hosts, categorías, claves SSH...)
-      └─ cifrados con la TK del team al que pertenecen
+items (hosts, categories, SSH keys...)
+      └─ encrypted with the TK of the team they belong to
 ```
 
-Propiedades:
+Properties:
 
-- AK y KEK son independientes: conocer AK (lo que ve el servidor) no permite calcular KEK.
-- Cambiar la contraseña solo recifra la clave privada del usuario; las claves de team y los elementos no se tocan.
+- AK and KEK are independent: knowing AK (what the server sees) does not allow computing KEK.
+- Changing the password only re-encrypts the user's private key; team keys and items are untouched.
 
-## 3. Registro e inicio de sesión
+## 3. Sign-up and login
 
-**Registro** (solo con invitación; el primer usuario usa el token de arranque del servidor):
+**Sign-up** (by invitation only; the first user uses the server's bootstrap token):
 
-1. El cliente genera `salt`, deriva MK → AK y KEK.
-2. Genera el par X25519 y la clave de recuperación (apartado 4).
-3. Genera la TK de su team personal y la envuelve para sí mismo.
-4. Envía: correo, AK, salt y parámetros KDF, clave pública, clave privada cifrada (dos copias: KEK y recuperación), verificador de recuperación y la TK personal envuelta.
+1. The client generates `salt`, derives MK → AK and KEK.
+2. It generates the X25519 pair and the recovery key (section 4).
+3. It generates the TK of their personal team and wraps it for themselves.
+4. It sends: email, AK, salt and KDF parameters, public key, encrypted private key (two copies: KEK and recovery), recovery verifier and the wrapped personal TK.
 
-**Inicio de sesión:**
+**Login:**
 
-1. `prelogin(correo)` → salt y parámetros KDF. Para correos inexistentes el servidor devuelve un salt falso determinista (`HMAC(secreto_servidor, correo)`), para no revelar qué cuentas existen.
-2. El cliente deriva AK y la envía.
-3. El servidor compara `HMAC-SHA256(pepper, AK)` con el valor guardado, en tiempo constante. El `pepper` vive fuera de la base de datos (variable de entorno o archivo aparte).
-4. Devuelve tokens de sesión, la clave privada cifrada y las TK envueltas.
+1. `prelogin(email)` → salt and KDF parameters. For nonexistent emails the server returns a deterministic fake salt (`HMAC(server_secret, email)`), so as not to reveal which accounts exist.
+2. The client derives AK and sends it.
+3. The server compares `HMAC-SHA256(pepper, AK)` with the stored value, in constant time. The `pepper` lives outside the database (environment variable or separate file).
+4. It returns session tokens, the encrypted private key and the wrapped TKs.
 
-**Sesiones:** token de acceso opaco (15 min) + token de refresco por dispositivo, rotatorio y revocable. En la base de datos solo se guarda su hash SHA-256.
+**Sessions:** opaque access token (15 min) + per-device refresh token, rotating and revocable. Only its SHA-256 hash is stored in the database.
 
-**Protecciones:** límite de intentos por correo y por IP; contraseña mínima de 12 caracteres con comprobación de fortaleza en el cliente.
+**Protections:** attempt limit per email and per IP; minimum password of 12 characters with a strength check on the client.
 
-## 4. Recuperación
+## 4. Recovery
 
-Al registrarse se genera una **clave de recuperación** (RK, 32 bytes aleatorios) que se muestra una sola vez, en grupos base32, para imprimir o guardar en un gestor de contraseñas.
+At sign-up a **recovery key** (RK, 32 random bytes) is generated and shown only once, in base32 groups, to print or store in a password manager.
 
-- `HKDF(RK, "sshpro/v1/recovery-kek")` cifra una segunda copia de la clave privada.
-- `HKDF(RK, "sshpro/v1/recovery-auth")` autentica la petición de recuperación (el servidor guarda su HMAC con pepper).
+- `HKDF(RK, "sshpro/v1/recovery-kek")` encrypts a second copy of the private key.
+- `HKDF(RK, "sshpro/v1/recovery-auth")` authenticates the recovery request (the server stores its HMAC with pepper).
 
-Con la RK el usuario fija una contraseña nueva y conserva todo. Sin contraseña ni RK:
+With the RK the user sets a new password and keeps everything. Without password or RK:
 
-- Teams compartidos: un admin lo expulsa y lo vuelve a invitar con una cuenta restablecida.
-- Team personal: **los datos son irrecuperables**. Es intencionado.
+- Shared teams: an admin removes them and invites them again with a reset account.
+- Personal team: **the data is unrecoverable**. This is intentional.
 
-## 5. Formato de un elemento cifrado
+## 5. Format of an encrypted item
 
-Texto en claro: JSON del elemento, **incluido su tipo** (`host`, `category`, `identity`, `ssh_key`, `known_host`, `team_meta`). El servidor no sabe qué tipo de elemento guarda.
+Plaintext: JSON of the item, **including its type** (`host`, `category`, `identity`, `ssh_key`, `known_host`, `team_meta`). The server does not know what type of item it stores.
 
-Relleno: ISO/IEC 7816-4 (byte `0x80` y ceros) hasta un múltiplo de 256 bytes, para no filtrar tamaños exactos.
+Padding: ISO/IEC 7816-4 (byte `0x80` and zeros) up to a multiple of 256 bytes, so as not to leak exact sizes.
 
-Sobre binario:
+Binary envelope:
 
 ```
-byte 0        versión de formato = 0x01
-bytes 1-4     versión de la TK (u32 big-endian)
+byte 0        format version = 0x01
+bytes 1-4     TK version (u32 big-endian)
 bytes 5-28    nonce (24 bytes)
-bytes 29-     texto cifrado + etiqueta Poly1305 (16 bytes)
+bytes 29-     ciphertext + Poly1305 tag (16 bytes)
 ```
 
-Datos autenticados (AAD):
+Authenticated data (AAD):
 
 ```
-"sshpro/v1/item" ‖ team_id (16 bytes) ‖ item_id (16 bytes) ‖ versión de la TK (u32 BE)
+"sshpro/v1/item" ‖ team_id (16 bytes) ‖ item_id (16 bytes) ‖ TK version (u32 BE)
 ```
 
-El AAD impide que el servidor mueva un blob a otro elemento o a otro team sin que el cliente lo detecte.
+The AAD prevents the server from moving a blob to another item or to another team without the client detecting it.
 
-La clave privada del usuario usa el mismo sobre con AAD `"sshpro/v1/user-key" ‖ user_id`.
+The user's private key uses the same envelope with AAD `"sshpro/v1/user-key" ‖ user_id`.
 
-## 6. Teams: altas, bajas y rotación
+## 6. Teams: adding, removing and rotation
 
-**Añadir un miembro:** un admin obtiene la clave pública del invitado, envuelve la TK actual para él y la sube.
+**Adding a member:** an admin obtains the invitee's public key, wraps the current TK for them and uploads it.
 
-Contenido de la clave envuelta (dentro del sealed box):
+Contents of the wrapped key (inside the sealed box):
 
 ```
-"sshpro/v1/team-key" ‖ team_id (16 bytes) ‖ versión (u32 BE) ‖ TK (32 bytes)
+"sshpro/v1/team-key" ‖ team_id (16 bytes) ‖ version (u32 BE) ‖ TK (32 bytes)
 ```
 
-El cliente comprueba el team y la versión al desenvolver, así que el servidor no puede hacer pasar una clave por la de otro team ni por otra versión.
+The client checks the team and the version when unwrapping, so the server cannot pass a key off as another team's or as another version.
 
-Riesgo: un servidor comprometido podría entregar una clave pública falsa. Mitigación: la app muestra la **huella de la clave pública** del invitado para confirmarla por otro canal antes de aceptar. La huella son los primeros 10 bytes de `SHA-256("sshpro/v1/fingerprint" ‖ clave pública)` en base32, en cuatro grupos (`ABCD-EFGH-IJKL-MNOP`). Con un equipo pequeño es un paso asumible.
+Risk: a compromised server could hand over a fake public key. Mitigation: the app shows the invitee's **public key fingerprint** to confirm it over another channel before accepting. The fingerprint is the first 10 bytes of `SHA-256("sshpro/v1/fingerprint" ‖ public key)` in base32, in four groups (`ABCD-EFGH-IJKL-MNOP`). With a small team this is an acceptable step.
 
-**Expulsar a un miembro:** el cliente del admin, en una sola operación atómica (`rotate-key`):
+**Removing a member:** the admin's client, in a single atomic operation (`rotate-key`):
 
-1. Genera la TK versión n+1.
-2. La envuelve para los miembros restantes.
-3. Recifra todos los elementos del team con la nueva TK.
+1. Generates TK version n+1.
+2. Wraps it for the remaining members.
+3. Re-encrypts all the team's items with the new TK.
 
-El servidor rechaza escrituras con una versión de TK antigua.
+The server rejects writes with an old TK version.
 
-**Importante:** la rotación impide leer datos *nuevos*, pero el miembro expulsado ya pudo copiar las claves SSH que vio. Tras una baja hay que **rotar las credenciales reales en los servidores**. La app lo recordará listando las claves afectadas.
+**Important:** rotation prevents reading *new* data, but the removed member could already have copied the SSH keys they saw. After a removal, **the real credentials on the servers must be rotated**. The app will remind you by listing the affected keys.
 
-**Roles:** el rol "solo lectura" lo aplica el servidor (rechaza sus escrituras). Criptográficamente ese usuario tiene la TK; no es una barrera criptográfica.
+**Roles:** the "read-only" role is enforced by the server (it rejects their writes). Cryptographically that user has the TK; it is not a cryptographic barrier.
 
-## 7. Almacenamiento local
+## 7. Local storage
 
-- La base SQLite local guarda **los mismos blobs cifrados** que el servidor; se descifran solo en memoria.
-- La clave privada del usuario se guarda en el llavero del sistema (Keychain en macOS, Credential Manager en Windows) para poder abrir la app sin conexión.
-- Ajuste opcional: pedir la contraseña al abrir la app (no se guarda nada en el llavero).
-- Los secretos descifrados viven solo en el núcleo Rust, con `zeroize` al soltarlos. **Nunca se envían a la interfaz web**: la UI recibe nombres y metadatos, no claves privadas ni contraseñas.
+- The local SQLite database stores **the same encrypted blobs** as the server; they are decrypted only in memory.
+- The user's private key is stored in the system keychain (Keychain on macOS, Credential Manager on Windows) so the app can be opened without a connection.
+- Optional setting: ask for the password when opening the app (nothing is stored in the keychain).
+- Decrypted secrets live only in the Rust core, with `zeroize` on drop. **They are never sent to the web interface**: the UI receives names and metadata, not private keys or passwords.
 
-## 8. Transporte
+## 8. Transport
 
-- HTTPS obligatorio. En ajustes se puede cargar una CA propia (backend interno tras VPN).
-- Las conexiones SSH van directas del cliente al host; el backend no interviene.
-- Las huellas de host verificadas (`known_host`) se sincronizan como un elemento cifrado más.
+- HTTPS mandatory. A custom CA can be loaded in settings (internal backend behind VPN).
+- SSH connections go direct from the client to the host; the backend is not involved.
+- Verified host fingerprints (`known_host`) are synced as just another encrypted item.
 
-## 9. Qué ve el servidor
+## 9. What the server sees
 
-| En claro | Cifrado |
+| In the clear | Encrypted |
 |---|---|
-| Correo, clave pública, salt y parámetros KDF | Nombres y direcciones de hosts, puertos, usuarios |
-| Pertenencia a teams y rol | Claves SSH privadas, passphrases, contraseñas |
-| IDs, revisiones, fechas, tamaño (redondeado a 256 bytes) | Categorías, etiquetas, notas, huellas known_hosts |
-| Nombre de dispositivo, IP de las peticiones | Nombre del team (`team_meta`) y tipo de cada elemento |
+| Email, public key, salt and KDF parameters | Host names and addresses, ports, users |
+| Team membership and role | Private SSH keys, passphrases, passwords |
+| IDs, revisions, dates, size (rounded to 256 bytes) | Categories, tags, notes, known_hosts fingerprints |
+| Device name, request IP | Team name (`team_meta`) and type of each item |
 
-## 10. Modelo de amenazas
+## 10. Threat model
 
-| Escenario | Resultado |
+| Scenario | Outcome |
 |---|---|
-| Robo de la base de datos del servidor | Sin acceso a contenido. Queda el ataque de fuerza bruta a contraseñas débiles contra la clave privada cifrada, frenado por Argon2id |
-| Servidor comprometido de forma activa | Puede negar servicio o devolver datos antiguos; no puede leer ni falsificar elementos. Puede intentar sustituir claves públicas → verificación de huella |
-| Robo de un portátil apagado | Datos locales cifrados; clave en el llavero protegido por la sesión del sistema. Revocar el dispositivo desde otro equipo |
-| Equipo con malware y sesión abierta | Fuera de alcance: quien controla el equipo desbloqueado controla la app |
-| Miembro expulsado | Pierde acceso a datos nuevos; hay que rotar las credenciales que conoció |
+| Theft of the server database | No access to content. What remains is a brute-force attack on weak passwords against the encrypted private key, slowed by Argon2id |
+| Actively compromised server | Can deny service or return old data; cannot read or forge items. Can try to substitute public keys → fingerprint verification |
+| Theft of a powered-off laptop | Local data encrypted; key in the keychain protected by the system session. Revoke the device from another machine |
+| Machine with malware and an open session | Out of scope: whoever controls the unlocked machine controls the app |
+| Removed member | Loses access to new data; the credentials they knew must be rotated |
 
-## 11. Pruebas obligatorias del crate `crypto`
+## 11. Mandatory tests for the `crypto` crate
 
-- Vectores de prueba fijos para cada operación (KDF, HKDF, sobre, sealed box), compartidos con cualquier implementación futura.
-- Descifrado con AAD alterado, nonce alterado o un bit cambiado → debe fallar.
-- Ida y vuelta del relleno para tamaños 0, 255, 256 y 257 bytes.
-- Revisión de seguridad independiente antes de la fase 5.
+- Fixed test vectors for each operation (KDF, HKDF, envelope, sealed box), shared with any future implementation.
+- Decryption with altered AAD, altered nonce or one flipped bit → must fail.
+- Padding round trip for sizes 0, 255, 256 and 257 bytes.
+- Independent security review before phase 5.
 
-Estado actual: HKDF está contrastado con una implementación independiente (Python `hmac`/`hashlib`) y base32 con los vectores del RFC 4648. El valor fijado de Argon2id y el resto son vectores de regresión generados por este mismo código: detectan cambios accidentales, pero **falta contrastar Argon2id, XChaCha20-Poly1305 y el sealed box con otra implementación** (por ejemplo libsodium).
+Current status: HKDF is cross-checked against an independent implementation (Python `hmac`/`hashlib`) and base32 against the RFC 4648 vectors. The pinned Argon2id value and the rest are regression vectors generated by this same code: they detect accidental changes, but **Argon2id, XChaCha20-Poly1305 and the sealed box still need to be cross-checked against another implementation** (for example libsodium).

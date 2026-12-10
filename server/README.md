@@ -1,72 +1,72 @@
-# Servidor SSHPro
+# SSHPro server
 
-Backend autoalojado de SSHPro: un servidor de sincronización de **conocimiento cero**. Los clientes cifran todo de extremo a extremo; el servidor solo guarda blobs opacos y los metadatos mínimos (correos, pertenencia a teams, roles, revisiones). Contrato HTTP en [`../api/openapi.yaml`](../api/openapi.yaml); diseño en [`../docs/crypto.md`](../docs/crypto.md) y [`../docs/sync.md`](../docs/sync.md).
+Self-hosted backend for SSHPro: a **zero-knowledge** sync server. Clients encrypt everything end to end; the server only stores opaque blobs and the minimum metadata (emails, team membership, roles, revisions). HTTP contract in [`../api/openapi.yaml`](../api/openapi.yaml); design in [`../docs/crypto.md`](../docs/crypto.md) and [`../docs/sync.md`](../docs/sync.md).
 
-Es un único binario estático en Go con una base SQLite en un directorio de datos. No necesita nada más.
+It is a single static Go binary with a SQLite database in a data directory. It needs nothing else.
 
-## 1. Configuración
+## 1. Configuration
 
-Todo se configura con variables de entorno (plantilla en [`.env.example`](.env.example)):
+Everything is configured with environment variables (template in [`.env.example`](.env.example)):
 
-| Variable | Obligatoria | Descripción |
+| Variable | Required | Description |
 |---|---|---|
-| `SSHPRO_PEPPER` o `SSHPRO_PEPPER_FILE` | sí (una de las dos) | Secreto en base64 de al menos 32 bytes aleatorios. El servidor no arranca sin él. |
-| `SSHPRO_BOOTSTRAP_TOKEN` | solo la primera vez | Permite registrar al **primer** usuario, que será administrador del servidor. Mínimo 16 caracteres. Deja de tener efecto en cuanto existe un usuario. |
-| `SSHPRO_LISTEN` | no (`127.0.0.1:8080`) | Dirección de escucha. |
-| `SSHPRO_DATA_DIR` | no (`./data`) | Directorio de la base de datos y las copias. |
-| `SSHPRO_TLS_CERT`, `SSHPRO_TLS_KEY` | no | Si se definen las dos, el servidor sirve HTTPS directamente (TLS 1.2 o superior). |
-| `SSHPRO_TRUST_PROXY` | no (`false`) | Con `true`, el límite de intentos usa la última entrada de `X-Forwarded-For` y las URL de las actualizaciones respetan `X-Forwarded-Proto`. Actívalo **solo** si el único camino de entrada es un proxy inverso tuyo. |
-| `SSHPRO_UPDATES_DIR` | no (`<SSHPRO_DATA_DIR>/updates`) | Carpeta con las actualizaciones de la app (apartado 5). Solo se lee; puede no existir. Con Docker Compose es siempre la carpeta `updates/` junto a `docker-compose.yml`. |
+| `SSHPRO_PEPPER` or `SSHPRO_PEPPER_FILE` | yes (one of the two) | Base64 secret of at least 32 random bytes. The server does not start without it. |
+| `SSHPRO_BOOTSTRAP_TOKEN` | first time only | Allows registering the **first** user, who becomes the server administrator. Minimum 16 characters. It stops having any effect as soon as a user exists. |
+| `SSHPRO_LISTEN` | no (`127.0.0.1:8080`) | Listen address. |
+| `SSHPRO_DATA_DIR` | no (`./data`) | Directory for the database and the backups. |
+| `SSHPRO_TLS_CERT`, `SSHPRO_TLS_KEY` | no | If both are set, the server serves HTTPS directly (TLS 1.2 or higher). |
+| `SSHPRO_TRUST_PROXY` | no (`false`) | With `true`, rate limiting uses the last entry of `X-Forwarded-For` and the update URLs honor `X-Forwarded-Proto`. Enable it **only** if the sole way in is a reverse proxy of yours. |
+| `SSHPRO_UPDATES_DIR` | no (`<SSHPRO_DATA_DIR>/updates`) | Folder with the app updates (section 5). It is only read; it may not exist. With Docker Compose it is always the `updates/` folder next to `docker-compose.yml`. |
 
-### Generar el pepper y el token de arranque
+### Generating the pepper and the bootstrap token
 
 ```sh
 openssl rand -base64 48   # SSHPRO_PEPPER
 openssl rand -hex 24      # SSHPRO_BOOTSTRAP_TOKEN
 ```
 
-**El pepper es crítico.** Con él se calcula el HMAC de las claves de autenticación y de recuperación antes de guardarlas:
+**The pepper is critical.** It is used to compute the HMAC of the authentication and recovery keys before storing them:
 
-- No está en la base de datos ni en las copias: **guárdalo aparte** (gestor de contraseñas de la empresa).
-- Si se pierde o se cambia, **nadie puede iniciar sesión ni recuperar su cuenta**. Los datos cifrados siguen ahí, pero no hay forma de autenticarse.
-- No lo subas al repositorio ni lo pegues en tickets o chats.
+- It is not in the database or in the backups: **store it separately** (the company password manager).
+- If it is lost or changed, **nobody can sign in or recover their account**. The encrypted data is still there, but there is no way to authenticate.
+- Do not commit it to the repository or paste it into tickets or chats.
 
-## 2. Arranque
+## 2. Startup
 
-### Con Docker Compose (recomendado)
+### With Docker Compose (recommended)
 
 ```sh
 cd server
-cp .env.example .env      # rellena SSHPRO_PEPPER y SSHPRO_BOOTSTRAP_TOKEN
+cp .env.example .env      # fill in SSHPRO_PEPPER and SSHPRO_BOOTSTRAP_TOKEN
 chmod 600 .env
 docker compose up -d --build
 curl http://127.0.0.1:8080/healthz      # {"status":"ok","version":"..."}
 ```
 
-El contenedor corre sin privilegios (usuario 65532), con el sistema de ficheros en solo lectura y los datos en el volumen `sshpro-data`. Publica el puerto únicamente en `127.0.0.1`.
+The container runs unprivileged (user 65532), with a read-only file system and the data in the `sshpro-data` volume. It publishes the port on `127.0.0.1` only.
 
-### Desplegar en un servidor
+### Deploying to a server
 
-En el servidor hacen falta Docker con el plugin Compose y esta carpeta (`server/`); la imagen se construye allí mismo, así que no importa su arquitectura.
+The server needs Docker with the Compose plugin and this folder (`server/`); the image is built right there, so its architecture does not matter.
 
 ```sh
-rsync -a --exclude data --exclude bin --exclude .env --exclude updates server/ usuario@servidor:/opt/sshpro/
-ssh usuario@servidor
+rsync -a --exclude data --exclude bin --exclude .env --exclude updates server/ user@server:/opt/sshpro/
+ssh user@server
 cd /opt/sshpro
-mkdir -p updates                         # actualizaciones de la app (apartado 5)
-cp .env.example .env && chmod 600 .env   # rellena SSHPRO_PEPPER y SSHPRO_BOOTSTRAP_TOKEN
+mkdir -p updates                         # app updates (section 5)
+cp .env.example .env && chmod 600 .env   # fill in SSHPRO_PEPPER and SSHPRO_BOOTSTRAP_TOKEN
 docker compose up -d --build
 ```
 
-Para que los equipos lleguen por la VPN, añade en `.env` la dirección del servidor **dentro de la VPN** y vuelve a levantar:
+For machines to reach it over the VPN, add the server's address **inside the VPN** to `.env` and bring it up again:
 
 ```sh
 SSHPRO_PUBLISH=10.8.0.1:8080
 ```
 
-La URL que se pone en la app es entonces `http://10.8.0.1:8080`: el tráfico va en HTTP plano, protegido solo por el túnel de la VPN (y el contenido ya viaja cifrado de extremo a extremo). Para actualizar, repite el `rsync` y `docker compose up -d --build`; los datos siguen en el volumen `sshpro-data`.
+The URL to enter in the app is then `http://10.8.0.1:8080`: traffic goes over plain HTTP, protected only by the VPN tunnel (and the content already travels end-to-end encrypted). To update, repeat the `rsync` and `docker compose up -d --build`; the data stays in the `sshpro-data` volume.
 
-### Binario
+### Binary
 
 ```sh
 cd server
@@ -77,62 +77,62 @@ set -a; . ./.env; set +a
 
 ### HTTPS
 
-Fuera de una VPN, usa siempre HTTPS. Dos opciones:
+Outside a VPN, always use HTTPS. Two options:
 
-1. **Proxy inverso o VPN delante** (Caddy, nginx, Traefik…): el servidor escucha en HTTP plano en loopback. Si el proxy es el único acceso, pon `SSHPRO_TRUST_PROXY=true` y asegúrate de que el proxy añade `X-Forwarded-For` y `X-Forwarded-Proto`.
-2. **TLS directo**: define `SSHPRO_TLS_CERT` y `SSHPRO_TLS_KEY` (por ejemplo con un certificado de vuestra CA interna, que luego se carga en los ajustes de la app).
+1. **Reverse proxy or VPN in front** (Caddy, nginx, Traefik…): the server listens on plain HTTP on loopback. If the proxy is the only access, set `SSHPRO_TRUST_PROXY=true` and make sure the proxy adds `X-Forwarded-For` and `X-Forwarded-Proto`.
+2. **Direct TLS**: set `SSHPRO_TLS_CERT` and `SSHPRO_TLS_KEY` (for example with a certificate from your internal CA, which is then loaded in the app's settings).
 
-Nunca expongas el puerto HTTP plano fuera de la máquina.
+Never expose the plain HTTP port outside the machine.
 
-## 3. Primer usuario e invitaciones
+## 3. First user and invitations
 
-El registro lo hace siempre **la app**, porque es ella la que genera y cifra las claves; no se puede crear una cuenta útil con `curl`.
+Registration is always done by **the app**, because it is the app that generates and encrypts the keys; a useful account cannot be created with `curl`.
 
-1. Arranca el servidor con `SSHPRO_BOOTSTRAP_TOKEN` definido.
-2. En la app: *Crear cuenta*, URL del servidor, y en el campo de invitación pega el token de arranque. Ese usuario queda como **administrador del servidor**.
-3. Guarda la **clave de recuperación** que muestra la app. Sin contraseña ni clave de recuperación, el team personal es irrecuperable (es intencionado).
-4. Quita `SSHPRO_BOOTSTRAP_TOKEN` del `.env` y reinicia. Ya no hace falta (y aunque se quedara, el servidor lo ignora mientras exista algún usuario).
+1. Start the server with `SSHPRO_BOOTSTRAP_TOKEN` set.
+2. In the app: *Settings → Account*, add the server URL, open the *Set up a new server* tab and paste the bootstrap token into the *Server bootstrap code* field. That user becomes the **server administrator**.
+3. Save the **recovery key** the app shows. Without the password or the recovery key, the personal team is unrecoverable (this is intentional).
+4. Remove `SSHPRO_BOOTSTRAP_TOKEN` from `.env` and restart. It is no longer needed (and even if it stayed, the server ignores it as long as any user exists).
 
-Para el resto de usuarios, el administrador del servidor crea una invitación por persona (desde la app, o con la API):
+For the remaining users, the server administrator creates one invitation per person (from the app, or with the API):
 
 ```sh
 curl -X POST https://sshpro.example.internal/v1/admin/invites \
   -H "Authorization: Bearer $ACCESS_TOKEN" -H "Content-Type: application/json" \
-  -d '{"email":"persona@empresa.com"}'
+  -d '{"email":"person@example.com"}'
 ```
 
-La respuesta incluye `token` **una sola vez**. La invitación vale para ese correo, un solo uso y 7 días. `GET /v1/admin/invites` lista las pendientes y `DELETE /v1/admin/invites/{invite_id}` las revoca. Crear otra invitación para el mismo correo sustituye a la anterior.
+The response includes `token` **only once**. The invitation is valid for that email, a single use and 7 days. `GET /v1/admin/invites` lists the pending ones and `DELETE /v1/admin/invites/{invite_id}` revokes them. Creating another invitation for the same email replaces the previous one.
 
-## 4. Administración de usuarios
+## 4. User administration
 
-Además de invitar, el administrador del servidor puede **crear las cuentas directamente** con una contraseña temporal. Como siempre, lo hace desde la app: es el cliente del administrador el que genera las claves del usuario nuevo; el servidor solo guarda material opaco y hashes.
+Besides inviting, the server administrator can **create accounts directly** with a temporary password. As always, this is done from the app: it is the administrator's client that generates the new user's keys; the server only stores opaque material and hashes.
 
-| Operación | Efecto |
+| Operation | Effect |
 |---|---|
-| `POST /v1/admin/users` | Crea la cuenta (con `must_change_password`), su team personal y, opcionalmente, la añade a teams compartidos de los que el administrador sea admin. No abre sesión. |
-| `GET /v1/admin/users` | Lista todas las cuentas por correo: estado, clave pública y teams. Nunca devuelve claves cifradas ni hashes. |
-| `PATCH /v1/admin/users/{user_id}` | `{"disabled": true}` desactiva la cuenta y cierra todas sus sesiones al instante; `false` la reactiva. `{"is_server_admin": true|false}` da o quita la administración del servidor. |
-| `POST /v1/admin/users/{user_id}/reset` | Para quien perdió contraseña **y** clave de recuperación: claves nuevas y contraseña temporal. |
+| `POST /v1/admin/users` | Creates the account (with `must_change_password`), its personal team and, optionally, adds it to shared teams of which the administrator is an admin. Does not open a session. |
+| `GET /v1/admin/users` | Lists all accounts by email: status, public key and teams. Never returns encrypted keys or hashes. |
+| `PATCH /v1/admin/users/{user_id}` | `{"disabled": true}` disables the account and closes all its sessions instantly; `false` re-enables it. `{"is_server_admin": true|false}` grants or removes server administration. |
+| `POST /v1/admin/users/{user_id}/reset` | For someone who lost both the password **and** the recovery key: new keys and a temporary password. |
 
-Reglas:
+Rules:
 
-- **Contraseña temporal.** En el primer inicio de sesión la app sustituye *todo* el material de claves (`POST /v1/me/rekey`): contraseña, par de claves, clave de recuperación y claves de team. Hasta entonces la cuenta solo puede consultar `GET /v1/me`, hacer ese cambio y cerrar sesión; lo demás responde `403 password_change_required`. El administrador conoció la contraseña temporal, pero no las claves que el usuario genera después.
-- **Cuenta desactivada.** No puede iniciar sesión (`403 account_disabled`, solo si la contraseña es correcta; con una incorrecta la respuesta es el `401` de siempre) ni usar o refrescar tokens, y tampoco recuperarse con la clave de recuperación. Sus datos y pertenencias a teams no se tocan. Si además hay que retirarle el acceso criptográfico a un team, rota la clave de ese team.
-- **Nadie se modifica a sí mismo** (`409 cannot_modify_self`) y siempre queda al menos un administrador del servidor activo (`409 last_admin`).
-- **El restablecimiento destruye datos.** La clave privada anterior se pierde, así que el team personal del usuario se vacía (sus elementos pasan a marcas de borrado y se sincronizan como cualquier borrado) y recibe una clave nueva. En los teams compartidos el usuario conserva solo los que el administrador vuelva a darle con la clave envuelta de nuevo; sale del resto. Si eso dejara un team con miembros pero sin ningún admin, la operación se rechaza entera (`409 last_admin`); un team que se queda sin miembros se elimina.
+- **Temporary password.** On the first sign-in the app replaces *all* the key material (`POST /v1/me/rekey`): password, key pair, recovery key and team keys. Until then the account can only query `GET /v1/me`, make that change and sign out; everything else responds `403 password_change_required`. The administrator knew the temporary password, but not the keys the user generates afterwards.
+- **Disabled account.** It cannot sign in (`403 account_disabled`, only if the password is correct; with a wrong one the response is the usual `401`) or use or refresh tokens, and it cannot recover with the recovery key either. Its data and team memberships are not touched. If its cryptographic access to a team must also be withdrawn, rotate that team's key.
+- **Nobody modifies themselves** (`409 cannot_modify_self`) and there is always at least one active server administrator left (`409 last_admin`).
+- **A reset destroys data.** The previous private key is lost, so the user's personal team is emptied (its items become tombstones and sync like any deletion) and gets a new key. In shared teams the user keeps only those the administrator gives back with the key wrapped again; they leave the rest. If that would leave a team with members but without any admin, the whole operation is rejected (`409 last_admin`); a team left without members is deleted.
 
-Las invitaciones del apartado anterior siguen funcionando igual; ambos caminos conviven.
+The invitations from the previous section keep working the same way; both paths coexist.
 
-## 5. Actualizaciones de la app
+## 5. App updates
 
-El servidor reparte también las actualizaciones de la app de escritorio. No las construye ni las firma: solo sirve los ficheros que dejes en una carpeta (`updates/` junto a `docker-compose.yml`; con el binario, `SSHPRO_UPDATES_DIR`, por defecto `<datos>/updates`).
+The server also distributes the desktop app's updates. It neither builds nor signs them: it only serves the files you put in a folder (`updates/` next to `docker-compose.yml`; with the binary, `SSHPRO_UPDATES_DIR`, by default `<data>/updates`).
 
-La carpeta contiene un `manifest.json` y los paquetes que este nombra, todos en el primer nivel:
+The folder contains a `manifest.json` and the packages it names, all at the top level:
 
 ```json
 {
   "version": "0.2.0",
-  "notes": "Texto libre",
+  "notes": "Free text",
   "pub_date": "2026-12-04T10:00:00Z",
   "platforms": {
     "darwin-aarch64": { "file": "SSHPro_0.2.0_aarch64.app.tar.gz", "signature": "…" },
@@ -141,102 +141,102 @@ La carpeta contiene un `manifest.json` y los paquetes que este nombra, todos en 
 }
 ```
 
-- `version`: la versión que se ofrece. Es la app la que la compara con la instalada y decide si actualiza.
-- `platforms`: una entrada por plataforma (`<sistema>-<arquitectura>`) con el nombre del fichero y su firma (el contenido del `.sig` que genera la compilación).
-- `notes` y `pub_date` (RFC 3339) son opcionales.
+- `version`: the version being offered. It is the app that compares it with the installed one and decides whether to update.
+- `platforms`: one entry per platform (`<target>-<arch>`) with the file name and its signature (the contents of the `.sig` the build generates).
+- `notes` and `pub_date` (RFC 3339) are optional.
 
-### Publicar una versión
+### Publishing a version
 
-No hay que escribir nada de esto a mano. En el equipo donde se compila, [`scripts/make-update.sh`](../scripts/make-update.sh) genera los paquetes firmados y el `manifest.json` en `dist/updates/`; publicar es copiar el contenido de esa carpeta:
+None of this has to be written by hand. On the machine where the build is done, [`scripts/make-update.sh`](../scripts/make-update.sh) generates the signed packages and the `manifest.json` in `dist/updates/`; publishing means copying the contents of that folder:
 
 ```sh
-scripts/make-update.sh --notes "Qué cambia"
-rsync -a dist/updates/ usuario@servidor:/opt/sshpro/updates/
+scripts/make-update.sh --notes "What changes"
+rsync -a dist/updates/ user@server:/opt/sshpro/updates/
 ```
 
-**No hace falta reiniciar**: el servidor lee el manifiesto en cada consulta y las apps ven la versión nueva en su siguiente comprobación. Detalles:
+**No restart is needed**: the server reads the manifest on every request and the apps see the new version on their next check. Details:
 
-- Crea la carpeta `updates/` antes del primer `docker compose up` (si no, la crea Docker a nombre de root y el `rsync` no podrá escribir en ella). Vacía o sin manifiesto no pasa nada: simplemente no hay actualizaciones.
-- El contenedor la monta en solo lectura y la lee como usuario sin privilegios: bastan los permisos habituales (`644` en los ficheros, `755` en la carpeta).
-- Los paquetes de versiones anteriores se pueden borrar: solo se sirven los que nombra el manifiesto actual.
-- Si el manifiesto no es válido (JSON roto, sin `version`, una entrada sin firma o con un nombre de fichero que no sea un nombre simple), el servidor lo ignora entero, responde como si no hubiera actualización y lo avisa **una vez** en el log (`update manifest unusable`). Al corregirlo se vuelve a leer solo.
+- Create the `updates/` folder before the first `docker compose up` (otherwise Docker creates it owned by root and `rsync` will not be able to write to it). Empty or without a manifest is fine: there are simply no updates.
+- The container mounts it read-only and reads it as an unprivileged user: the usual permissions are enough (`644` on the files, `755` on the folder).
+- Packages from earlier versions can be deleted: only those named by the current manifest are served.
+- If the manifest is not valid (broken JSON, no `version`, an entry without a signature or with a file name that is not a plain name), the server ignores it entirely, responds as if there were no update and reports it **once** in the log (`update manifest unusable`). Once fixed, it is read again on its own.
 
-### Qué expone
+### What it exposes
 
-| Ruta | Respuesta |
+| Route | Response |
 |---|---|
-| `GET /v1/updates/{sistema}/{arquitectura}` | `200` con la versión, la firma y la URL de descarga, o `204` si no hay nada para esa plataforma (sin manifiesto, plataforma ausente, manifiesto no válido o paquete que aún no se ha copiado). |
-| `GET /v1/updates/files/{nombre}` | El paquete, con soporte de descargas parciales. `404` para todo lo que no esté nombrado en el manifiesto actual. |
+| `GET /v1/updates/{target}/{arch}` | `200` with the version, the signature and the download URL, or `204` if there is nothing for that platform (no manifest, platform missing, invalid manifest or a package that has not been copied yet). |
+| `GET /v1/updates/files/{name}` | The package, with support for partial downloads. `404` for anything not named in the current manifest. |
 
-Las dos son **públicas**, sin token: una app sin sesión iniciada también tiene que poder actualizarse. Llevan un límite holgado por IP. La URL de descarga se construye con el host de la propia petición, y con `https` si el servidor sirve TLS o si `SSHPRO_TRUST_PROXY=true` y el proxy envía `X-Forwarded-Proto: https`. Las descargas no están sujetas al límite de 120 s del resto de respuestas: solo se cortan si el cliente deja de recibir datos durante un minuto, así que un instalador por una VPN lenta termina.
+Both are **public**, with no token: an app that is not signed in must be able to update too. They have a generous per-IP limit. The download URL is built with the host of the request itself, and with `https` if the server serves TLS or if `SSHPRO_TRUST_PROXY=true` and the proxy sends `X-Forwarded-Proto: https`. Downloads are not subject to the 120 s limit of the other responses: they are only cut off if the client stops receiving data for one minute, so an installer over a slow VPN finishes.
 
-### La clave de firma no vive aquí
+### The signing key does not live here
 
-Los paquetes se firman al compilar, con una clave privada que se queda **con quien compila**; la app lleva dentro la clave pública y rechaza cualquier paquete cuya firma no cuadre. El servidor nunca necesita esa clave privada: no la copies a él. Por eso un servidor comprometido no puede colar una actualización maliciosa; lo peor que puede hacer es no ofrecer las nuevas.
+Packages are signed at build time, with a private key that stays **with whoever builds**; the app carries the public key inside and rejects any package whose signature does not match. The server never needs that private key: do not copy it to it. That is why a compromised server cannot slip in a malicious update; the worst it can do is not offer the new ones.
 
-## 6. Copias de seguridad y restauración
+## 6. Backups and restore
 
-El servidor hace una copia diaria con `VACUUM INTO` en `<datos>/backups/sshpro-AAAAMMDD-HHMMSS.db` (hora UTC) y conserva las **14** más recientes. Cada fichero es una base SQLite completa y coherente, tomada en caliente.
+The server makes a daily backup with `VACUUM INTO` at `<data>/backups/sshpro-YYYYMMDD-HHMMSS.db` (UTC time) and keeps the **14** most recent. Each file is a complete, consistent SQLite database, taken hot.
 
-- Las copias viven en el mismo disco: **cópialas fuera** (rsync, restic, snapshot del volumen…). Con Docker: `docker compose cp sshpro:/data/backups ./backups`.
-- Contienen lo mismo que la base: blobs cifrados, correos, claves públicas y hashes. No contienen el pepper. Trátalas como confidenciales igualmente.
-- Guarda el pepper junto al plan de recuperación, pero **no** en el mismo sitio que las copias.
+- The backups live on the same disk: **copy them elsewhere** (rsync, restic, volume snapshot…). With Docker: `docker compose cp sshpro:/data/backups ./backups`.
+- They contain the same as the database: encrypted blobs, emails, public keys and hashes. They do not contain the pepper. Treat them as confidential all the same.
+- Keep the pepper alongside the recovery plan, but **not** in the same place as the backups.
 
-### Restaurar
+### Restoring
 
 ```sh
-docker compose stop sshpro                    # o detén el binario
-cd <directorio de datos>
-mv sshpro.db sshpro.db.roto
-rm -f sshpro.db-wal sshpro.db-shm             # importante: no mezclar el WAL antiguo
-cp backups/sshpro-AAAAMMDD-HHMMSS.db sshpro.db
+docker compose stop sshpro                    # or stop the binary
+cd <data directory>
+mv sshpro.db sshpro.db.broken
+rm -f sshpro.db-wal sshpro.db-shm             # important: do not mix in the old WAL
+cp backups/sshpro-YYYYMMDD-HHMMSS.db sshpro.db
 chmod 600 sshpro.db
 docker compose start sshpro
 ```
 
-Usa el **mismo pepper** que tenía el servidor cuando se hizo la copia. Tras restaurar:
+Use the **same pepper** the server had when the backup was made. After restoring:
 
-- Los clientes cuyo cursor va por delante del servidor reciben `410` y hacen una resincronización completa por sí solos; los cambios que aún tengan pendientes se vuelven a subir.
-- Las sesiones posteriores a la copia dejan de valer: esos usuarios vuelven a iniciar sesión.
-- Lo escrito en el servidor después de la copia y que ningún cliente conserve se pierde.
+- Clients whose cursor is ahead of the server receive `410` and do a full resync on their own; the changes they still have pending are uploaded again.
+- Sessions created after the backup stop being valid: those users sign in again.
+- Anything written to the server after the backup that no client retains is lost.
 
-## 7. Mantenimiento automático
+## 7. Automatic maintenance
 
-Cada hora el servidor:
+Every hour the server:
 
-- elimina las marcas de borrado con más de 90 días (los clientes con un cursor anterior reciben `410` y resincronizan);
-- elimina sesiones caducadas (60 días sin uso) e invitaciones vencidas;
-- comprueba si toca la copia diaria.
+- deletes tombstones older than 90 days (clients with an earlier cursor receive `410` and resync);
+- deletes expired sessions (60 days without use) and expired invitations;
+- checks whether the daily backup is due.
 
-Las migraciones del esquema van embebidas en el binario y se aplican solas al arrancar.
+Schema migrations are embedded in the binary and applied automatically at startup.
 
-## 8. Seguridad: qué hace el servidor
+## 8. Security: what the server does
 
-- Nunca guarda ni registra claves de autenticación, tokens ni cuerpos de petición. Guarda `HMAC-SHA256(pepper, clave)` y `SHA-256(token)`.
-- Token de acceso de 15 minutos; token de refresco por dispositivo que rota en cada uso. Reutilizar uno ya rotado revoca ese dispositivo.
-- Límite de intentos por correo y por IP en `prelogin`, `login` y recuperación (`429` con `Retry-After`). Vive en memoria: se reinicia con el proceso.
-- `prelogin` y `login` no revelan si un correo existe, ni si una cuenta está desactivada salvo a quien presenta su contraseña correcta.
-- Los logs (JSON por stdout) solo llevan método, ruta, estado, duración e IP.
-- Quien no pertenece a un team recibe `404`, igual que si no existiera.
-- Las rutas de actualizaciones son públicas, pero solo sirven los ficheros que nombra el manifiesto; la autenticidad de una actualización la comprueba la app con la firma (apartado 5).
+- It never stores or logs authentication keys, tokens or request bodies. It stores `HMAC-SHA256(pepper, key)` and `SHA-256(token)`.
+- 15-minute access token; per-device refresh token that rotates on every use. Reusing one that has already been rotated revokes that device.
+- Rate limiting per email and per IP on `prelogin`, `login` and recovery (`429` with `Retry-After`). It lives in memory: it resets with the process.
+- `prelogin` and `login` do not reveal whether an email exists, nor whether an account is disabled except to whoever presents its correct password.
+- The logs (JSON on stdout) only carry method, route, status, duration and IP.
+- Anyone who does not belong to a team receives `404`, just as if it did not exist.
+- The update routes are public, but they only serve the files the manifest names; the authenticity of an update is verified by the app with the signature (section 5).
 
-Lo que el servidor **no** puede hacer: leer hosts, claves SSH ni nombres de team. Tampoco recuperar los datos de quien pierde su contraseña: para eso está la clave de recuperación de cada usuario. El restablecimiento por un administrador (apartado 4) devuelve el acceso a la cuenta, no a lo que estaba cifrado.
+What the server **cannot** do: read hosts, SSH keys or team names. Nor recover the data of someone who loses their password: that is what each user's recovery key is for. A reset by an administrator (section 4) gives back access to the account, not to what was encrypted.
 
-## 9. Desarrollo
+## 9. Development
 
 ```sh
-gofmt -l .            # no debe imprimir nada
+gofmt -l .            # must print nothing
 go vet ./...
 go test -race ./...
 ```
 
-Estructura:
+Structure:
 
-| Ruta | Contenido |
+| Path | Contents |
 |---|---|
-| `cmd/sshpro-server` | Arranque, servidor HTTP/TLS, apagado ordenado |
-| `internal/config` | Configuración desde el entorno |
-| `internal/httpapi` | Rutas, validación, autenticación, límite de intentos, actualizaciones de la app |
-| `internal/store` | Contrato de persistencia (interfaz y tipos) |
-| `internal/store/sqlite` | Implementación SQLite y migraciones |
-| `internal/jobs` | Purga periódica y copias de seguridad |
+| `cmd/sshpro-server` | Startup, HTTP/TLS server, graceful shutdown |
+| `internal/config` | Configuration from the environment |
+| `internal/httpapi` | Routes, validation, authentication, rate limiting, app updates |
+| `internal/store` | Persistence contract (interface and types) |
+| `internal/store/sqlite` | SQLite implementation and migrations |
+| `internal/jobs` | Periodic purge and backups |

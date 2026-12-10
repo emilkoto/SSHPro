@@ -1,4 +1,4 @@
-//! Several windows, and tabs that travel between them (docs/ipc.md, «Ventanas»).
+//! Several windows, and tabs that travel between them (docs/ipc.md, "Windows").
 //!
 //! A session outlives the window that opened it: its events go through a
 //! [`Router`] route that can be pointed at another window's channel. While a

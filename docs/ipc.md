@@ -1,12 +1,12 @@
-# Contrato IPC interfaz ↔ núcleo
+# IPC contract: UI ↔ core
 
-Comandos Tauri (`invoke`) que la interfaz React usa para hablar con el núcleo Rust. Todos los nombres de campo **y de argumento** van en `snake_case` (los comandos Rust llevan `rename_all = "snake_case"`; el valor por defecto de Tauri sería camelCase). Los errores llegan como rechazo de la promesa con un `string` legible.
+Tauri commands (`invoke`) that the React UI uses to talk to the Rust core. All field **and argument** names are in `snake_case` (the Rust commands carry `rename_all = "snake_case"`; Tauri's default would be camelCase). Errors arrive as a promise rejection with a readable `string`.
 
-Regla fija: **ningún comando devuelve secretos guardados** (contraseñas, passphrases, claves privadas). La interfaz solo los envía cuando el usuario los teclea.
+Fixed rule: **no command returns stored secrets** (passwords, passphrases, private keys). The UI only sends them when the user types them.
 
-Los datos viven en una bóveda local cifrada (SQLite) y, con sesión iniciada, se sincronizan con el backend (ver la sección «Cuenta, teams y sincronización»). Las contraseñas y passphrases recordadas se quedan en el llavero del sistema de cada equipo: no se sincronizan.
+Data lives in an encrypted local vault (SQLite) and, when signed in, is synced with the backend (see the "Account, teams and sync" section). Remembered passwords and passphrases stay in each device's system keychain: they are not synced.
 
-## Tipos
+## Types
 
 ```ts
 type Id = string; // UUID
@@ -14,38 +14,38 @@ type Id = string; // UUID
 type Endpoint = {
   id: Id;
   label: string;     // "VPN1", "Pública"...
-  address: string;   // IP o nombre DNS
-  port: number;      // 1-65535, por defecto 22
+  address: string;   // IP or DNS name
+  port: number;      // 1-65535, default 22
 };
 
 type AuthMethod =
   | { type: "password" }
-  | { type: "key"; key_id: Id }          // clave guardada en la app (la opción normal)
-  | { type: "key_file"; path: string }; // ruta a un archivo de este equipo (no se comparte)
+  | { type: "key"; key_id: Id }          // key stored in the app (the normal option)
+  | { type: "key_file"; path: string }; // path to a file on this device (not shared)
 
-// Clave privada importada. El contenido nunca sale del núcleo.
+// Imported private key. Its contents never leave the core.
 type SshKey = {
   id: Id;
   name: string;
-  key_type: string | null;    // "ssh-ed25519"...; null si no se puede saber sin la passphrase
-  fingerprint: string | null; // "SHA256:..."; null en el mismo caso
-  encrypted: boolean;         // protegida con passphrase
-  passphrase_saved: boolean;  // la passphrase está en el llavero
+  key_type: string | null;    // "ssh-ed25519"...; null if it can't be known without the passphrase
+  fingerprint: string | null; // "SHA256:..."; null in the same case
+  encrypted: boolean;         // passphrase-protected
+  passphrase_saved: boolean;  // the passphrase is in the keychain
 };
 
 type Host = {
   id: Id;
   name: string;
   category_id: Id | null;
-  endpoints: Endpoint[];   // el orden del array es la prioridad
+  endpoints: Endpoint[];   // array order is the priority
   username: string;
   auth: AuthMethod;
   tags: string[];
   notes: string;
-  password_saved: boolean; // solo lectura: hay un secreto en el llavero
+  password_saved: boolean; // read-only: there is a secret in the keychain
 };
 
-// Para crear se omite `id` (y los `id` de endpoints nuevos). `password_saved` no se envía.
+// To create, omit `id` (and the `id` of new endpoints). `password_saved` is not sent.
 type HostInput = Omit<Host, "id" | "password_saved" | "endpoints"> & {
   id?: Id;
   endpoints: (Omit<Endpoint, "id"> & { id?: Id })[];
@@ -57,9 +57,9 @@ type CategoryInput = { id?: Id; name: string; parent_id: Id | null };
 type Vault = { categories: Category[]; hosts: Host[]; keys: SshKey[] };
 ```
 
-## Comandos de datos
+## Data commands
 
-| Comando | Argumentos | Devuelve |
+| Command | Arguments | Returns |
 |---|---|---|
 | `app_info` | — | `{ version: string; core_version: string }` |
 | `vault_get` | — | `Vault` |
@@ -67,184 +67,184 @@ type Vault = { categories: Category[]; hosts: Host[]; keys: SshKey[] };
 | `host_delete` | `{ id: Id }` | `void` |
 | `host_forget_password` | `{ id: Id }` | `Host` |
 | `category_save` | `{ category: CategoryInput }` | `Category` |
-| `key_import` | — | `SshKey \| null` — abre el selector de archivos nativo; `null` si el usuario cancela |
+| `key_import` | — | `SshKey \| null` — opens the native file picker; `null` if the user cancels |
 | `key_rename` | `{ id: Id; name: string }` | `SshKey` |
 | `key_forget_passphrase` | `{ id: Id }` | `SshKey` |
-| `key_delete` | `{ id: Id }` | `void` — error si algún host la usa |
-| `category_delete` | `{ id: Id }` | `void` — sus hosts y subcategorías suben un nivel |
+| `key_delete` | `{ id: Id }` | `void` — error if any host uses it |
+| `category_delete` | `{ id: Id }` | `void` — its hosts and subcategories move up one level |
 
-Validación en el núcleo: nombre y usuario no vacíos; al menos un endpoint, con dirección no vacía y sin espacios y puerto válido (la etiqueta puede ir vacía); ruta no vacía si la autenticación es `key_file`; nombre de categoría no vacío; una categoría no puede colgar de sí misma ni de una descendiente.
+Validation in the core: non-empty name and username; at least one endpoint, with a non-empty address without spaces and a valid port (the label may be empty); non-empty path if authentication is `key_file`; non-empty category name; a category cannot hang from itself or from one of its descendants.
 
-`category_delete` sube los hijos **un nivel**: pasan a la categoría superior de la eliminada (o a la raíz si no tenía).
+`category_delete` moves the children up **one level**: they go to the parent category of the deleted one (or to the root if it had none).
 
-`password_saved` y `host_forget_password` cubren la contraseña del host (o la passphrase si usa `key_file`): un único secreto por host. Con `key`, la passphrase recordada pertenece a la clave (`passphrase_saved`, `key_forget_passphrase`) y sirve para todos los hosts que la usan.
+`password_saved` and `host_forget_password` cover the host's password (or the passphrase if it uses `key_file`): a single secret per host. With `key`, the remembered passphrase belongs to the key (`passphrase_saved`, `key_forget_passphrase`) and serves all the hosts that use it.
 
-### Claves guardadas
+### Stored keys
 
-`key_import` lee el archivo elegido **dentro del núcleo**: la interfaz nunca ve el contenido de la clave. El nombre inicial es el nombre del archivo. Importar dos veces la misma clave (misma huella) devuelve la ya existente.
+`key_import` reads the chosen file **inside the core**: the UI never sees the key's contents. The initial name is the file name. Importing the same key twice (same fingerprint) returns the existing one.
 
-La clave se guarda cifrada en la bóveda del team elegido y se sincroniza con tus otros equipos y con los miembros de ese team.
+The key is stored encrypted in the vault of the chosen team and is synced with your other devices and with the members of that team.
 
-## Sesiones de terminal
+## Terminal sessions
 
-| Comando | Argumentos | Devuelve |
+| Command | Arguments | Returns |
 |---|---|---|
-| `session_open` | `{ request: { host_id: Id; endpoint_id: Id \| null; cols: number; rows: number }, on_event: Channel<SessionEvent> }` | `Id` de sesión |
+| `session_open` | `{ request: { host_id: Id; endpoint_id: Id \| null; cols: number; rows: number }, on_event: Channel<SessionEvent> }` | session `Id` |
 | `session_write` | `{ session_id: Id; data: string }` | `void` |
 | `session_resize` | `{ session_id: Id; cols: number; rows: number }` | `void` |
 | `session_close` | `{ session_id: Id }` | `void` |
 | `session_answer_host_key` | `{ session_id: Id; accept: boolean }` | `void` |
 | `session_answer_secret` | `{ session_id: Id; secret: string \| null; remember: boolean }` | `void` |
 
-`endpoint_id: null` = automático: se sondean todos los endpoints y se usa el primero alcanzable por orden de prioridad.
+`endpoint_id: null` = automatic: all endpoints are probed and the first reachable one in priority order is used.
 
-`session_open` devuelve de inmediato; el progreso llega por el canal:
+`session_open` returns immediately; progress arrives over the channel:
 
 ```ts
 type SessionEvent =
   | { type: "status"; stage: "probing" | "connecting" | "authenticating" | "connected";
       endpoint_label: string | null }
-  // Huella desconocida o cambiada. Responder con session_answer_host_key.
+  // Unknown or changed fingerprint. Answer with session_answer_host_key.
   | { type: "host_key_prompt"; host: string; port: number; key_type: string;
       fingerprint: string;              // "SHA256:..."
-      previous_fingerprint: string | null } // no nulo = LA HUELLA HA CAMBIADO
-  // Hace falta un secreto. Responder con session_answer_secret (null = cancelar).
+      previous_fingerprint: string | null } // non-null = THE FINGERPRINT HAS CHANGED
+  // A secret is needed. Answer with session_answer_secret (null = cancel).
   | { type: "secret_prompt"; kind: "password" | "passphrase"; retry: boolean }
-  | { type: "data"; data: string }       // salida del terminal, base64
+  | { type: "data"; data: string }       // terminal output, base64
   | { type: "closed"; reason: string | null; exit_status: number | null };
 ```
 
-Reglas:
+Rules:
 
-- Los eventos pueden empezar a llegar **antes** de que `session_open` devuelva el id.
-- `session_close` siempre produce un `closed` final con `reason` y `exit_status` nulos.
-- `session_write` y `session_resize` se procesan en orden de llegada y nunca fallan; si la sesión ya terminó se ignoran.
-- Tras `remember: true` no hay evento propio: la interfaz vuelve a pedir `vault_get` al llegar a `connected`.
+- Events may start arriving **before** `session_open` returns the id.
+- `session_close` always produces a final `closed` with null `reason` and `exit_status`.
+- `session_write` and `session_resize` are processed in arrival order and never fail; if the session has already ended they are ignored.
+- After `remember: true` there is no dedicated event: the UI requests `vault_get` again on reaching `connected`.
 
-- Tras `closed` no llegan más eventos y la sesión deja de existir. Un fallo de conexión o de autenticación también termina en `closed` con `reason`.
-- `host_key_prompt` con `previous_fingerprint` no nulo debe mostrarse como aviso grave (posible suplantación), sin aceptar por defecto.
-- `remember: true` guarda el secreto en el llavero del sistema: para el host, o para la clave si la autenticación es `key`.
-- `data` de `session_write` es el texto que entrega `onData` de xterm.js, tal cual.
+- After `closed` no more events arrive and the session ceases to exist. A connection or authentication failure also ends in `closed` with a `reason`.
+- `host_key_prompt` with a non-null `previous_fingerprint` must be shown as a serious warning (possible impersonation), without accepting by default.
+- `remember: true` stores the secret in the system keychain: for the host, or for the key if authentication is `key`.
+- `data` in `session_write` is the text delivered by xterm.js's `onData`, as is.
 
-## Ventanas
+## Windows
 
-La app puede tener varias ventanas (la primera es `main`; las demás, `w1`, `w2`…), todas con la interfaz completa. Una pestaña pasa de una a otra **sin cerrar sus sesiones**: la sesión vive en el núcleo y solo cambia la ventana que recibe sus eventos.
+The app can have several windows (the first is `main`; the rest, `w1`, `w2`…), all with the full UI. A tab moves from one to another **without closing its sessions**: the session lives in the core and only the window that receives its events changes.
 
-| Comando | Argumentos | Devuelve |
+| Command | Arguments | Returns |
 |---|---|---|
-| `session_detach` | `{ session_id: Id }` | `boolean` — `false` si no hay tal sesión viva en una ventana |
-| `session_attach` | `{ session_id: Id, on_event: Channel<SessionEvent> }` | `void` — error si la sesión ya no existe o está en otra ventana |
-| `window_list` | — | `WindowInfo[]`, de delante hacia atrás |
+| `session_detach` | `{ session_id: Id }` | `boolean` — `false` if there is no such live session in a window |
+| `session_attach` | `{ session_id: Id, on_event: Channel<SessionEvent> }` | `void` — error if the session no longer exists or is in another window |
+| `window_list` | — | `WindowInfo[]`, front to back |
 | `window_set_title` | `{ title: string }` | `void` |
-| `window_open` | `{ tab: unknown \| null; at: ScreenPoint \| null }` | `void` — abre otra ventana; con `tab`, la nueva la recoge con `window_take_tab` |
-| `window_take_tab` | — | `unknown \| null` — la pestaña con la que se abrió esta ventana, una sola vez |
-| `window_send_tab` | `{ label: string; tab: unknown }` | `void` — la ventana `label` la recibe por el evento `tab_incoming` |
-| `window_close` | — | `void` — cierra la ventana que llama |
-| `window_ready` | — | `void` — la interfaz ya ha pintado: se muestra la ventana |
+| `window_open` | `{ tab: unknown \| null; at: ScreenPoint \| null }` | `void` — opens another window; with `tab`, the new one picks it up with `window_take_tab` |
+| `window_take_tab` | — | `unknown \| null` — the tab this window was opened with, once only |
+| `window_send_tab` | `{ label: string; tab: unknown }` | `void` — the `label` window receives it through the `tab_incoming` event |
+| `window_close` | — | `void` — closes the calling window |
+| `window_ready` | — | `void` — the UI has painted: the window is shown |
 | `tab_drag` | `{ x: number; y: number; done: boolean }` | `WindowHit \| null` |
 
 ```ts
 type WindowInfo = { label: string; title: string; current: boolean };
-type ScreenPoint = { x: number; y: number }; // píxeles lógicos de pantalla (screenX/screenY)
-type WindowHit = { label: string; current: boolean; strip: boolean }; // strip: sobre la barra de título o de pestañas
+type ScreenPoint = { x: number; y: number }; // logical screen pixels (screenX/screenY)
+type WindowHit = { label: string; current: boolean; strip: boolean }; // strip: over the title bar or tab bar
 
-// SessionEvent gana:
+// SessionEvent gains:
 //   | { type: "detached" }
 ```
 
-Reglas:
+Rules:
 
-- Tras `session_detach` que devuelve `true`, el canal de la ventana recibe un último evento `detached`: todo lo anterior ya se entregó y lo posterior queda retenido (hasta 8 MiB de salida de terminal; pasado ese límite se descarta la más antigua) hasta `session_attach`, que lo entrega en orden antes de seguir.
-- Una sesión soltada que nadie toma en 30 s se cierra. Al cerrarse una ventana se cierran las sesiones que tenía.
-- Si la sesión termina mientras está soltada, quien haga `session_attach` recibe lo retenido y el `closed`.
-- El contenido de `tab` es cosa de la interfaz (el panel, el id de su sesión, la pantalla serializada del terminal): el núcleo solo lo transporta.
-- `tab_drag` sigue a una pestaña arrastrada fuera de su barra: devuelve la ventana que hay bajo el punto y emite a todas las ventanas el evento `tab_drag_target` (`string | null`: etiqueta de la ventana que la recibiría). Con `done: true` termina el arrastre (`tab_drag_target` vuelve a `null`).
+- After a `session_detach` that returns `true`, the window's channel receives one last `detached` event: everything before it has already been delivered and everything after it is held (up to 8 MiB of terminal output; past that limit the oldest is discarded) until `session_attach`, which delivers it in order before continuing.
+- A detached session that nobody takes within 30 s is closed. When a window closes, the sessions it held are closed.
+- If the session ends while detached, whoever calls `session_attach` receives what was held and the `closed`.
+- The contents of `tab` are the UI's business (the pane, its session id, the serialised terminal screen): the core only transports it.
+- `tab_drag` follows a tab dragged out of its bar: it returns the window under the point and emits the `tab_drag_target` event to all windows (`string | null`: label of the window that would receive it). With `done: true` the drag ends (`tab_drag_target` goes back to `null`).
 
-- Las ventanas se crean ocultas y con el color de fondo de la interfaz, para no enseñar un fogonazo blanco; cada una se muestra al recibir `window_ready` de su página (o, si no llega, pasados 1,5 s).
+- Windows are created hidden and with the UI's background colour, so as not to show a white flash; each one is shown on receiving `window_ready` from its page (or, if it doesn't arrive, after 1.5 s).
 
-### Menú nativo (macOS)
+### Native menu (macOS)
 
-La barra de menús tiene «Ajustes…» (⌘,), «Nueva pestaña» (⌘T), «Nueva ventana» (⌘N), «Cerrar pestaña» (⌘W) y «Cerrar ventana» (⇧⌘W), en el idioma fijado con `app_set_language`. Los cuatro primeros llegan a la ventana con el foco como evento `menu_command`, con el id `"settings"`, `"new_tab"`, `"new_window"` o `"close_tab"`; cerrar la ventana lo hace el propio núcleo. En Windows y Linux no hay menú: los atajos (`app/src/shortcuts.ts`) los atiende la interfaz.
+The menu bar has "Settings…" (⌘,), "New Tab" (⌘T), "New Window" (⌘N), "Close Tab" (⌘W) and "Close Window" (⇧⌘W), in the language set with `app_set_language`. The first four reach the focused window as a `menu_command` event, with the id `"settings"`, `"new_tab"`, `"new_window"` or `"close_tab"`; closing the window is done by the core itself. On Windows and Linux there is no menu: the shortcuts (`app/src/shortcuts.ts`) are handled by the UI.
 
-## Cuenta, teams y sincronización
+## Account, teams and sync
 
-La app funciona **sin cuenta** (modo local): todo se guarda en el team personal de este equipo. Al registrarse, ese team personal se sube tal cual. Al iniciar sesión en una cuenta existente, lo que hubiera en local se mueve al team personal de la cuenta.
+The app works **without an account** (local mode): everything is stored in this device's personal team. On registering, that personal team is uploaded as is. On signing in to an existing account, whatever was stored locally moves to the account's personal team.
 
-### Cambios en los tipos existentes
+### Changes to existing types
 
 ```ts
 type Role = "admin" | "member" | "readonly";
 type Team = { id: Id; name: string; personal: boolean; role: Role };
 
-// Host, Category y SshKey ganan:   team_id: Id
-// HostInput y CategoryInput ganan: team_id?: Id   (solo al crear; por defecto el team personal)
-// Vault gana:                      teams: Team[]  (el personal siempre primero)
+// Host, Category and SshKey gain:   team_id: Id
+// HostInput and CategoryInput gain: team_id?: Id   (only on create; defaults to the personal team)
+// Vault gains:                      teams: Team[]  (the personal one always first)
 ```
 
-- Un elemento no cambia de team al editarlo: si `team_id` llega con otro valor en una edición, error.
-- La categoría y la clave de un host deben ser del **mismo team** que el host (error si no).
-- En un team con rol `readonly` toda escritura falla con un mensaje legible.
-- `key_import` pasa a recibir `{ team_id: Id | null }` (`null` = personal).
+- An item does not change team when edited: if `team_id` arrives with a different value in an edit, error.
+- A host's category and key must belong to the **same team** as the host (error otherwise).
+- In a team with the `readonly` role every write fails with a readable message.
+- `key_import` now takes `{ team_id: Id | null }` (`null` = personal).
 
-### Tipos nuevos
+### New types
 
 ```ts
 type AccountState = {
   signed_in: boolean;
-  must_change_password: boolean;   // cuenta creada o restablecida por un administrador: bloquear la app hasta llamar a account_set_password
-  needs_login: boolean;            // con sesión, pero el servidor la rechazó: pedir la contraseña otra vez (account_login con el mismo correo)
+  must_change_password: boolean;   // account created or reset by an administrator: lock the app until account_set_password is called
+  needs_login: boolean;            // signed in, but the server rejected the session: ask for the password again (account_login with the same email)
   email: string | null;
-  is_server_admin: boolean;        // puede crear invitaciones
+  is_server_admin: boolean;        // can create invitations
   device_name: string;
-  key_fingerprint: string | null;  // huella de la clave pública del usuario (para verificar con compañeros)
-  servers: string[];               // URLs del backend, por orden de preferencia
+  key_fingerprint: string | null;  // fingerprint of the user's public key (to verify with teammates)
+  servers: string[];               // backend URLs, in order of preference
 };
 
 type SyncStatus = {
   state: "local" | "syncing" | "synced" | "offline" | "error";
-  // local = sin cuenta; offline = ningún servidor responde; error = ver message
-  pending: number;          // cambios locales sin subir
-  conflicts: number;        // versiones locales que perdieron un conflicto
-  last_sync: number | null; // segundos Unix
+  // local = no account; offline = no server responds; error = see message
+  pending: number;          // local changes not yet uploaded
+  conflicts: number;        // local versions that lost a conflict
+  last_sync: number | null; // Unix seconds
   message: string | null;
-  server: string | null;    // URL en uso
+  server: string | null;    // URL in use
 };
 
 type Member = { user_id: Id; email: string; role: Role; key_fingerprint: string; added_at: string };
 ```
 
-### Comandos
+### Commands
 
-| Comando | Argumentos | Devuelve |
+| Command | Arguments | Returns |
 |---|---|---|
 | `account_get` | — | `AccountState` |
-| `servers_set` | `{ servers: string[] }` | `AccountState` — URLs `http(s)://`; error si alguna no es válida |
-| `server_check` | `{ url: string }` | `{ version: string }` — prueba `GET /healthz` |
-| `account_register` | `{ email, password, invite_token }` | `{ recovery_key: string }` — hay que mostrarla **una sola vez** y pedir que se guarde |
+| `servers_set` | `{ servers: string[] }` | `AccountState` — `http(s)://` URLs; error if any is invalid |
+| `server_check` | `{ url: string }` | `{ version: string }` — tries `GET /healthz` |
+| `account_register` | `{ email, password, invite_token }` | `{ recovery_key: string }` — it must be shown **once only**, asking the user to save it |
 | `account_login` | `{ email, password }` | `AccountState` |
-| `account_logout` | `{ force: boolean }` | `void` — con cambios sin subir falla salvo `force`; borra los datos locales de la cuenta |
+| `account_logout` | `{ force: boolean }` | `void` — with changes not yet uploaded it fails unless `force`; deletes the account's local data |
 | `sync_status` | — | `SyncStatus` |
-| `sync_now` | — | `void` — lanza un ciclo; el resultado llega por evento |
-| `team_create` | `{ name: string }` | `Team` — requiere sesión |
-| `team_rename` | `{ id: Id; name: string }` | `Team` — no aplica al personal |
-| `team_members` | `{ team_id: Id }` | `Member[]` — requiere conexión |
-| `team_add_member` | `{ team_id: Id; email: string; role: Role }` | `Member` — el usuario debe existir en el servidor |
-| `invite_create` | `{ email: string }` | `{ token: string; expires_at: string }` — solo administrador del servidor |
+| `sync_now` | — | `void` — starts a cycle; the result arrives by event |
+| `team_create` | `{ name: string }` | `Team` — requires being signed in |
+| `team_rename` | `{ id: Id; name: string }` | `Team` — does not apply to the personal one |
+| `team_members` | `{ team_id: Id }` | `Member[]` — requires a connection |
+| `team_add_member` | `{ team_id: Id; email: string; role: Role }` | `Member` — the user must exist on the server |
+| `invite_create` | `{ email: string }` | `{ token: string; expires_at: string }` — server administrator only |
 
-`account_register`, `account_login`, los de team y `invite_create` necesitan red y pueden tardar 1-2 s (derivación de clave): mostrar progreso.
+`account_register`, `account_login`, the team ones and `invite_create` need the network and can take 1-2 s (key derivation): show progress.
 
-### Eventos globales (Tauri `listen`)
+### Global events (Tauri `listen`)
 
-| Evento | Carga | Cuándo |
+| Event | Payload | When |
 |---|---|---|
-| `sync_status` | `SyncStatus` | Cada cambio de estado de la sincronización |
-| `vault_changed` | — | La sincronización cambió datos: volver a pedir `vault_get` |
+| `sync_status` | `SyncStatus` | Every change in the sync state |
+| `vault_changed` | — | Sync changed data: request `vault_get` again |
 
-La contraseña mínima es de 10 caracteres (lo valida el núcleo). Las contraseñas de hosts y passphrases recordadas **no** se sincronizan.
+The minimum password length is 10 characters (validated by the core). Remembered host passwords and passphrases are **not** synced.
 
-## Administración de usuarios
+## User administration
 
-Los usuarios los da de alta un **administrador del servidor** (`is_server_admin`) con una contraseña temporal; no hay registro libre. `account_register` queda solo para crear el primer administrador con el código de arranque del servidor, e `invite_create` ya no se usa en la interfaz.
+Users are created by a **server administrator** (`is_server_admin`) with a temporary password; there is no open registration. `account_register` remains only for creating the first administrator with the server's bootstrap code, and `invite_create` is no longer used in the UI.
 
 ```ts
 type AdminUser = {
@@ -252,99 +252,99 @@ type AdminUser = {
   email: string;
   is_server_admin: boolean;
   disabled: boolean;
-  must_change_password: boolean; // aún no ha entrado con su contraseña temporal
+  must_change_password: boolean; // has not yet signed in with their temporary password
   created_at: string;            // ISO 8601
   key_fingerprint: string;
-  team_ids: Id[];                // teams compartidos a los que pertenece (puede incluir teams que quien consulta no ve)
+  team_ids: Id[];                // shared teams they belong to (may include teams the caller cannot see)
 };
 type TeamGrant = { team_id: Id; role: Role };
 ```
 
-| Comando | Argumentos | Devuelve |
+| Command | Arguments | Returns |
 |---|---|---|
 | `admin_users` | — | `AdminUser[]` |
-| `admin_user_create` | `{ email, password, is_server_admin: boolean, teams: TeamGrant[] }` | `AdminUser` — `password` es temporal (mín. 10); `teams` solo admite teams donde quien llama es `admin` |
-| `admin_user_update` | `{ user_id: Id; disabled: boolean \| null; is_server_admin: boolean \| null }` | `AdminUser` — `null` = no cambiar; no se puede aplicar a uno mismo |
-| `admin_user_reset` | `{ user_id: Id; password: string; teams: TeamGrant[] }` | `AdminUser` — nueva contraseña temporal. **El usuario pierde su team personal** y sale de todos los teams salvo los de `teams` |
-| `account_set_password` | `{ current_password: string; new_password: string }` | `{ recovery_key: string }` — primer inicio de sesión: cambia la contraseña y regenera la clave personal; mostrar la clave de recuperación una sola vez |
-| `team_remove_member` | `{ team_id: Id; user_id: Id }` | `void` — solo `admin` del team; rota la clave del team y recifra sus elementos (puede tardar) |
+| `admin_user_create` | `{ email, password, is_server_admin: boolean, teams: TeamGrant[] }` | `AdminUser` — `password` is temporary (min. 10); `teams` only accepts teams where the caller is `admin` |
+| `admin_user_update` | `{ user_id: Id; disabled: boolean \| null; is_server_admin: boolean \| null }` | `AdminUser` — `null` = do not change; cannot be applied to oneself |
+| `admin_user_reset` | `{ user_id: Id; password: string; teams: TeamGrant[] }` | `AdminUser` — new temporary password. **The user loses their personal team** and leaves all teams except those in `teams` |
+| `account_set_password` | `{ current_password: string; new_password: string }` | `{ recovery_key: string }` — first sign-in: changes the password and regenerates the personal key; show the recovery key once only |
+| `team_remove_member` | `{ team_id: Id; user_id: Id }` | `void` — team `admin` only; rotates the team key and re-encrypts its items (may take a while) |
 | `team_set_role` | `{ team_id: Id; user_id: Id; role: Role }` | `Member` |
-| `team_delete` | `{ id: Id }` | `void` — solo `admin`; no aplica al personal |
+| `team_delete` | `{ id: Id }` | `void` — `admin` only; does not apply to the personal one |
 
-Mientras `must_change_password` sea verdadero no hay sincronización: la interfaz debe mostrar, sin poder cerrarla, la pantalla de «elige tu contraseña» (temporal + nueva + repetir) y después la clave de recuperación. Un usuario desactivado ve el error al iniciar sesión o como `sync_status` de error.
+While `must_change_password` is true there is no sync: the UI must show, with no way to close it, the "Choose your password" screen (temporary + new + repeat) and then the recovery key. A disabled user sees the error on signing in or as an error `sync_status`.
 
-## SFTP y editor de archivos
+## SFTP and file editor
 
-Una sesión SFTP es una sesión más: se abre con `session_open` añadiendo `kind: "sftp"` a `request` (`cols` y `rows` se ignoran; por defecto `kind` es `"terminal"`). Comparte con el terminal los eventos `status`, `host_key_prompt`, `secret_prompt` y `closed`, y los comandos `session_answer_host_key`, `session_answer_secret` y `session_close`. No emite `data`.
+An SFTP session is just another session: it is opened with `session_open` by adding `kind: "sftp"` to `request` (`cols` and `rows` are ignored; `kind` defaults to `"terminal"`). It shares with the terminal the `status`, `host_key_prompt`, `secret_prompt` and `closed` events, and the `session_answer_host_key`, `session_answer_secret` and `session_close` commands. It does not emit `data`.
 
-Eventos propios (por el mismo canal):
+Its own events (over the same channel):
 
 ```ts
 type SessionEvent = ...
-  | { type: "sftp_ready"; home: string }          // tras status "connected": ya se puede listar; home = carpeta inicial
-  | { type: "transfer"; transfer: Transfer };     // alta y cada avance de una transferencia
+  | { type: "sftp_ready"; home: string }          // after status "connected": listing is now possible; home = initial folder
+  | { type: "transfer"; transfer: Transfer };     // creation and every progress update of a transfer
 
 type FileEntry = {
   name: string;
-  path: string;                 // ruta absoluta en el servidor
+  path: string;                 // absolute path on the server
   kind: "file" | "dir" | "symlink" | "other";
   size: number;                 // bytes
-  modified: number | null;      // segundos Unix
-  permissions: number | null;   // bits de modo Unix (p. ej. 0o644 = 420)
+  modified: number | null;      // Unix seconds
+  permissions: number | null;   // Unix mode bits (e.g. 0o644 = 420)
 };
 
 type Transfer = {
   id: Id;
   direction: "upload" | "download";
-  name: string;                 // nombre del archivo o carpeta de primer nivel
+  name: string;                 // name of the top-level file or folder
   local_path: string;
   remote_path: string;
   state: "queued" | "running" | "done" | "error" | "cancelled";
   transferred: number;          // bytes
-  total: number;                // bytes (de una carpeta: suma de sus archivos)
+  total: number;                // bytes (for a folder: sum of its files)
   error: string | null;
 };
 ```
 
-| Comando | Argumentos | Devuelve |
+| Command | Arguments | Returns |
 |---|---|---|
-| `sftp_list` | `{ session_id: Id; path: string }` | `{ path: string; entries: FileEntry[] }` — `path` canónico; carpetas primero, por nombre |
+| `sftp_list` | `{ session_id: Id; path: string }` | `{ path: string; entries: FileEntry[] }` — canonical `path`; folders first, by name |
 | `sftp_mkdir` | `{ session_id; path }` | `void` |
-| `sftp_rename` | `{ session_id; from: string; to: string }` | `void` — también mueve |
-| `sftp_delete` | `{ session_id; path }` | `void` — las carpetas se borran con su contenido |
-| `sftp_upload` | `{ session_id; local_paths: string[]; remote_dir: string }` | `Id[]` — una transferencia por ruta; las carpetas suben completas. Para rutas soltadas desde Finder/Explorer |
-| `sftp_pick_upload` | `{ session_id; remote_dir: string }` | `Id[]` — abre el selector de archivos nativo (vacío si se cancela) |
-| `sftp_download` | `{ session_id; remote_paths: string[] }` | `Id[]` — abre el selector nativo de carpeta de destino (vacío si se cancela) |
+| `sftp_rename` | `{ session_id; from: string; to: string }` | `void` — also moves |
+| `sftp_delete` | `{ session_id; path }` | `void` — folders are deleted with their contents |
+| `sftp_upload` | `{ session_id; local_paths: string[]; remote_dir: string }` | `Id[]` — one transfer per path; folders are uploaded whole. For paths dropped from Finder/Explorer |
+| `sftp_pick_upload` | `{ session_id; remote_dir: string }` | `Id[]` — opens the native file picker (empty if cancelled) |
+| `sftp_download` | `{ session_id; remote_paths: string[] }` | `Id[]` — opens the native destination folder picker (empty if cancelled) |
 | `sftp_cancel` | `{ session_id; transfer_id: Id }` | `void` |
-| `sftp_read_text` | `{ session_id; path }` | `{ content: string; size: number; modified: number \| null }` — error si pasa de 2 MiB o no es texto UTF-8 |
-| `sftp_write_text` | `{ session_id; path; content: string }` | `void` — crea o sobrescribe, conservando permisos si existía |
+| `sftp_read_text` | `{ session_id; path }` | `{ content: string; size: number; modified: number \| null }` — error if it exceeds 2 MiB or is not UTF-8 text |
+| `sftp_write_text` | `{ session_id; path; content: string }` | `void` — creates or overwrites, keeping permissions if it existed |
 
-Reglas:
+Rules:
 
-- Las subidas **sobrescriben** lo que haya con el mismo nombre; las descargas nunca pisan un archivo local: añaden ` (1)`, ` (2)`…
-- Se ejecutan hasta 2 transferencias a la vez; el resto queda en `queued`.
-- Cada transferencia emite un `transfer` al crearse, avances como mucho cada ~150 ms y uno final (`done`, `error` o `cancelled`). Tras una subida terminada conviene volver a listar la carpeta.
-- Los errores de los comandos llegan como texto legible («No existe…», «Permiso denegado…»).
-- Arrastrar desde Finder/Explorer: la interfaz obtiene las rutas locales con `getCurrentWebview().onDragDropEvent` (`@tauri-apps/api/webview`) y llama a `sftp_upload`.
-- Al cerrar la sesión se cancelan sus transferencias en curso.
+- Uploads **overwrite** whatever exists with the same name; downloads never overwrite a local file: they append ` (1)`, ` (2)`…
+- Up to 2 transfers run at a time; the rest stay in `queued`.
+- Each transfer emits a `transfer` when created, progress updates at most every ~150 ms and a final one (`done`, `error` or `cancelled`). After a finished upload it is advisable to list the folder again.
+- Command errors arrive as readable text ("… does not exist", "Permission denied…").
+- Dragging from Finder/Explorer: the UI gets the local paths with `getCurrentWebview().onDragDropEvent` (`@tauri-apps/api/webview`) and calls `sftp_upload`.
+- When the session is closed, its transfers in progress are cancelled.
 
-## Ajustes de claves, hosts y exportación
+## Key and host settings, and export
 
-Cambios en tipos:
+Type changes:
 
 ```ts
 type SshKey = {
-  // ...lo anterior, más:
-  public_key: string | null; // línea OpenSSH ("ssh-ed25519 AAAA… comentario"); null si no se conoce
+  // ...the above, plus:
+  public_key: string | null; // OpenSSH line ("ssh-ed25519 AAAA… comment"); null if unknown
 };
 
 type Host = {
-  // ...lo anterior, más:
-  last_connected: number | null; // segundos Unix de la última conexión DESDE ESTE EQUIPO (no se sincroniza)
+  // ...the above, plus:
+  last_connected: number | null; // Unix seconds of the last connection FROM THIS DEVICE (not synced)
 };
 
 type KeyAlgorithm =
-  | "ed25519"                                  // recomendada
+  | "ed25519"                                  // recommended
   | "ecdsa-p256" | "ecdsa-p384" | "ecdsa-p521"
   | "rsa-3072" | "rsa-4096";
 
@@ -352,54 +352,54 @@ type ImportSummary = { categories: number; hosts: number; keys: number };
 type Language = "es" | "en";
 ```
 
-| Comando | Argumentos | Devuelve |
+| Command | Arguments | Returns |
 |---|---|---|
-| `key_import` | `{ team_id: Id \| null }` | `SshKey \| null` — selector de archivos; si junto a la privada existe `<archivo>.pub`, se guarda también |
-| `key_add` | `{ team_id: Id \| null; name: string; private_key: string; public_key: string \| null }` | `SshKey` — clave pegada como texto |
-| `key_generate` | `{ team_id: Id \| null; name: string; algorithm: KeyAlgorithm; passphrase: string \| null }` | `SshKey` — par nuevo; `public_key` viene relleno |
-| `key_set_public` | `{ id: Id; public_key: string }` | `SshKey` — añade o cambia la pública de una clave guardada |
-| `key_delete` | `{ id: Id }` | `void` — **ya no falla si está en uso**: los hosts que la usaban pasan a `{ type: "password" }` |
-| `host_set_category` | `{ id: Id; category_id: Id \| null }` | `Host` — mover (arrastrar y soltar) |
-| `host_duplicate` | `{ id: Id; name: string }` | `Host` — copia en el mismo team y categoría, con su contraseña recordada |
-| `host_publish` | `{ id: Id; team_id: Id }` | `Host` — copia el host a otro team (a la raíz), con su clave guardada si la usa |
-| `export_vault` | `{ team_id: Id \| null; password: string }` | `string \| null` — abre «Guardar como»; devuelve la ruta, o `null` si se cancela. `team_id: null` = todos los teams |
-| `import_pick` | — | `string \| null` — selector de archivo de exportación |
+| `key_import` | `{ team_id: Id \| null }` | `SshKey \| null` — file picker; if `<file>.pub` exists next to the private key, it is stored too |
+| `key_add` | `{ team_id: Id \| null; name: string; private_key: string; public_key: string \| null }` | `SshKey` — key pasted as text |
+| `key_generate` | `{ team_id: Id \| null; name: string; algorithm: KeyAlgorithm; passphrase: string \| null }` | `SshKey` — new pair; `public_key` comes filled in |
+| `key_set_public` | `{ id: Id; public_key: string }` | `SshKey` — adds or changes the public key of a stored key |
+| `key_delete` | `{ id: Id }` | `void` — **no longer fails if in use**: the hosts that used it switch to `{ type: "password" }` |
+| `host_set_category` | `{ id: Id; category_id: Id \| null }` | `Host` — move (drag and drop) |
+| `host_duplicate` | `{ id: Id; name: string }` | `Host` — copy in the same team and category, with its remembered password |
+| `host_publish` | `{ id: Id; team_id: Id }` | `Host` — copies the host to another team (to the root), with its stored key if it uses one |
+| `export_vault` | `{ team_id: Id \| null; password: string }` | `string \| null` — opens "Save As"; returns the path, or `null` if cancelled. `team_id: null` = all teams |
+| `import_pick` | — | `string \| null` — export file picker |
 | `import_vault` | `{ path: string; team_id: Id \| null; password: string }` | `ImportSummary` |
-| `app_set_language` | `{ language: Language }` | `void` — idioma de los mensajes de error y diálogos nativos del núcleo |
+| `app_set_language` | `{ language: Language }` | `void` — language of the core's error messages and native dialogs |
 
-Reglas:
+Rules:
 
-- **Claves pegadas y generadas.** `private_key` es el texto completo (`-----BEGIN …`). `public_key` es opcional: el núcleo la deduce de la privada siempre que puede (todas las claves sin passphrase y las de formato OpenSSH); solo hace falta darla para claves PEM antiguas cifradas. Si se da y no corresponde a la privada, error. La privada nunca vuelve a la interfaz; la pública sí (`SshKey.public_key`) para mostrarla y copiarla.
-- **Generar.** El nombre se usa también como comentario de la clave. Con `passphrase`, la privada se guarda cifrada con ella (`encrypted: true`); la passphrase no se guarda. RSA tarda unos segundos.
-- **Borrar una clave** nunca deja hosts apuntando a una clave inexistente en este equipo. Si la borra otro miembro del team, el host conserva la referencia y al conectar se avisa de que la clave ya no existe.
-- **`last_connected`** lo actualiza el núcleo cuando una sesión de terminal o SFTP llega a `connected`; después llega `vault_changed`.
-- **`host_duplicate`**: la interfaz propone el nombre («Nombre (copia)»). **`host_publish`**: el original no se toca; si el team de destino ya tiene esa clave (misma huella), se reutiliza.
-- **Exportación.** Un único archivo `.sshpro` (JSON) cifrado con una contraseña que el usuario elige en ese momento (mínimo 10 caracteres): Argon2id + XChaCha20-Poly1305. Contiene categorías, hosts y claves privadas de los teams elegidos. **No** contiene las contraseñas de host recordadas en el llavero ni las huellas de servidores conocidas.
-- **Importación.** Todo entra en un solo team (`team_id`, `null` = personal) con identificadores nuevos, conservando el árbol de categorías. Las claves que ya existen en ese team (misma huella) se reutilizan. No se sobrescribe ni se fusiona nada: importar dos veces duplica hosts y categorías. Contraseña incorrecta → error «La contraseña no es correcta o el archivo está dañado».
-- **Idioma.** La interfaz decide el idioma (por defecto el del sistema: español si el sistema está en español, inglés en cualquier otro caso; el usuario puede fijarlo en los ajustes) y llama a `app_set_language` al arrancar y al cambiarlo.
+- **Pasted and generated keys.** `private_key` is the full text (`-----BEGIN …`). `public_key` is optional: the core derives it from the private key whenever it can (all keys without a passphrase and those in OpenSSH format); it only needs to be given for old encrypted PEM keys. If given and it does not match the private key, error. The private key never goes back to the UI; the public key does (`SshKey.public_key`) so it can be shown and copied.
+- **Generating.** The name is also used as the key's comment. With `passphrase`, the private key is stored encrypted with it (`encrypted: true`); the passphrase is not stored. RSA takes a few seconds.
+- **Deleting a key** never leaves hosts pointing to a non-existent key on this device. If another team member deletes it, the host keeps the reference and on connecting the user is warned that the key no longer exists.
+- **`last_connected`** is updated by the core when a terminal or SFTP session reaches `connected`; `vault_changed` arrives afterwards.
+- **`host_duplicate`**: the UI proposes the name ("Name (copy)"). **`host_publish`**: the original is not touched; if the destination team already has that key (same fingerprint), it is reused.
+- **Export.** A single `.sshpro` file (JSON) encrypted with a password the user chooses at that moment (minimum 10 characters): Argon2id + XChaCha20-Poly1305. It contains categories, hosts and private keys of the chosen teams. It does **not** contain the host passwords remembered in the keychain or the known server fingerprints.
+- **Import.** Everything goes into a single team (`team_id`, `null` = personal) with new identifiers, keeping the category tree. Keys that already exist in that team (same fingerprint) are reused. Nothing is overwritten or merged: importing twice duplicates hosts and categories. Wrong password → error "The password is wrong or the file is damaged".
+- **Language.** The UI decides the language (by default the system's: Spanish if the system is in Spanish, English in any other case; the user can set it in the settings) and calls `app_set_language` on startup and when it changes.
 
-## Panel local de SFTP
+## Local SFTP pane
 
-Para la vista dividida (este equipo ↔ servidor). Reutiliza `FileEntry`; en el panel local `path` es una ruta absoluta de este equipo y `permissions` puede ser `null` (Windows).
+For the split view (this device ↔ server). It reuses `FileEntry`; in the local pane `path` is an absolute path on this device and `permissions` may be `null` (Windows).
 
-| Comando | Argumentos | Devuelve |
+| Command | Arguments | Returns |
 |---|---|---|
-| `local_home` | — | `string` — carpeta personal del usuario |
-| `local_roots` | — | `string[]` — `["/"]` en macOS/Linux; las unidades (`"C:\\"`, `"D:\\"`…) en Windows |
-| `local_list` | `{ path: string }` | `{ path: string; parent: string \| null; entries: FileEntry[] }` — `path` canónico; `parent` es `null` en una raíz; carpetas primero, por nombre; incluye archivos ocultos |
-| `sftp_download_to` | `{ session_id: Id; remote_paths: string[]; local_dir: string }` | `Id[]` — como `sftp_download` pero sin selector: descarga a `local_dir` |
+| `local_home` | — | `string` — the user's home folder |
+| `local_roots` | — | `string[]` — `["/"]` on macOS/Linux; the drives (`"C:\\"`, `"D:\\"`…) on Windows |
+| `local_list` | `{ path: string }` | `{ path: string; parent: string \| null; entries: FileEntry[] }` — canonical `path`; `parent` is `null` at a root; folders first, by name; includes hidden files |
+| `sftp_download_to` | `{ session_id: Id; remote_paths: string[]; local_dir: string }` | `Id[]` — like `sftp_download` but without a picker: downloads to `local_dir` |
 
-- Copiar del equipo al servidor es `sftp_upload` (ya existente) con las rutas del panel local.
-- Las mismas reglas de transferencia: subir sobrescribe, descargar nunca pisa (añade ` (1)`), eventos `transfer` por el canal de la sesión. Al terminar una transferencia conviene volver a listar el panel de destino.
-- El panel local solo lista y sirve de origen/destino: no borra ni renombra archivos de este equipo.
+- Copying from the device to the server is `sftp_upload` (already existing) with the local pane's paths.
+- The same transfer rules: uploading overwrites, downloading never overwrites (appends ` (1)`), `transfer` events over the session's channel. When a transfer finishes it is advisable to list the destination pane again.
+- The local pane only lists and serves as source/destination: it does not delete or rename files on this device.
 
-## Actualizaciones de la app
+## App updates
 
-La app pregunta al backend configurado si hay una versión nueva y se actualiza sola (macOS y Windows). El paquete va firmado: la app solo instala lo que verifica con la clave pública que lleva dentro, venga de donde venga.
+The app asks the configured backend whether there is a new version and updates itself (macOS and Windows). The package is signed: the app only installs what it verifies with the public key it carries inside, wherever it comes from.
 
 ```ts
 type UpdateInfo = {
-  version: string;          // versión disponible, p. ej. "0.2.0"
+  version: string;          // available version, e.g. "0.2.0"
   current_version: string;
   notes: string | null;
   date: string | null;      // ISO 8601
@@ -410,11 +410,11 @@ type UpdateEvent =
   | { type: "installing" };
 ```
 
-| Comando | Argumentos | Devuelve |
+| Command | Arguments | Returns |
 |---|---|---|
-| `update_check` | — | `UpdateInfo \| null` — `null` = al día, o no hay ningún servidor configurado. Error (texto) si el servidor no responde |
-| `update_install` | `{ on_event: Channel<UpdateEvent> }` | `void` — descarga, verifica la firma, instala y **reinicia la app** (la promesa normalmente no llega a resolverse). Error si falla la descarga o la firma |
+| `update_check` | — | `UpdateInfo \| null` — `null` = up to date, or no server is configured. Error (text) if the server does not respond |
+| `update_install` | `{ on_event: Channel<UpdateEvent> }` | `void` — downloads, verifies the signature, installs and **restarts the app** (the promise normally never resolves). Error if the download or the signature fails |
 
-- La interfaz llama a `update_check` al arrancar (pasados unos segundos) y cada 6 horas, ignorando los errores en esas comprobaciones automáticas; además ofrece «Buscar actualizaciones» manual, que sí muestra el error.
-- Si hay versión nueva se muestra un aviso con la versión y las notas y un botón «Actualizar y reiniciar». No se instala sin que el usuario pulse: reiniciar corta las sesiones SSH abiertas (avisarlo si hay alguna).
-- En modo desarrollo (`tauri dev`) y en el mock, `update_check` devuelve `null`.
+- The UI calls `update_check` on startup (after a few seconds) and every 6 hours, ignoring errors in those automatic checks; it also offers a manual "Check for updates", which does show the error.
+- If there is a new version, a notice is shown with the version and the notes and an "Update and restart" button. Nothing is installed without the user clicking: restarting cuts the open SSH sessions (warn about it if there are any).
+- In development mode (`tauri dev`) and in the mock, `update_check` returns `null`.
