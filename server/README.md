@@ -47,16 +47,19 @@ The container runs unprivileged (user 65532), with a read-only file system and t
 
 ### Deploying to a server
 
-The server needs Docker with the Compose plugin and this folder (`server/`); the image is built right there, so its architecture does not matter.
+The server only needs Docker with the Compose plugin. The image is published at `ghcr.io/emilkoto/sshpro-server` for `linux/amd64` and `linux/arm64`, so nothing is built there: two files are enough.
 
 ```sh
-rsync -a --exclude data --exclude bin --exclude .env --exclude updates server/ user@server:/opt/sshpro/
-ssh user@server
-cd /opt/sshpro
-mkdir -p updates                         # app updates (section 5)
-cp .env.example .env && chmod 600 .env   # fill in SSHPRO_PEPPER and SSHPRO_BOOTSTRAP_TOKEN
-docker compose up -d --build
+mkdir -p /opt/sshpro/updates && cd /opt/sshpro     # updates/: app updates (section 5)
+curl -fsSLO https://raw.githubusercontent.com/emilkoto/SSHPro/main/server/docker-compose.yml
+curl -fsSL -o .env https://raw.githubusercontent.com/emilkoto/SSHPro/main/server/.env.example
+chmod 600 .env                                     # fill in SSHPRO_PEPPER and SSHPRO_BOOTSTRAP_TOKEN
+docker compose pull && docker compose up -d
 ```
+
+`SSHPRO_VERSION` in `.env` pins a version (for example `1.0.0`); without it you get the latest one. To update, change it (or leave it unset) and run `docker compose pull && docker compose up -d` again; the data stays in the `sshpro-data` volume.
+
+To build the image on the server instead, copy this whole folder there and use `docker compose up -d --build`.
 
 For machines to reach it over the VPN, add the server's address **inside the VPN** to `.env` and bring it up again:
 
@@ -64,7 +67,7 @@ For machines to reach it over the VPN, add the server's address **inside the VPN
 SSHPRO_PUBLISH=10.8.0.1:8080
 ```
 
-The URL to enter in the app is then `http://10.8.0.1:8080`: traffic goes over plain HTTP, protected only by the VPN tunnel (and the content already travels end-to-end encrypted). To update, repeat the `rsync` and `docker compose up -d --build`; the data stays in the `sshpro-data` volume.
+The URL to enter in the app is then `http://10.8.0.1:8080`: traffic goes over plain HTTP, protected only by the VPN tunnel (and the content already travels end-to-end encrypted).
 
 ### Binary
 

@@ -67,10 +67,14 @@ The installers are **not signed**, so the system warns you the first time:
 The backend is a single Go binary with a SQLite database. It deploys with Docker Compose in a couple of minutes:
 
 ```sh
-git clone https://github.com/emilkoto/SSHPro.git && cd SSHPro/server
-cp .env.example .env      # fill in SSHPRO_PEPPER and SSHPRO_BOOTSTRAP_TOKEN
-docker compose up -d --build
+mkdir -p sshpro/updates && cd sshpro
+curl -fsSLO https://raw.githubusercontent.com/emilkoto/SSHPro/main/server/docker-compose.yml
+curl -fsSL -o .env https://raw.githubusercontent.com/emilkoto/SSHPro/main/server/.env.example
+# fill in SSHPRO_PEPPER and SSHPRO_BOOTSTRAP_TOKEN in .env, then:
+docker compose pull && docker compose up -d
 ```
+
+The image is published at `ghcr.io/emilkoto/sshpro-server` for `linux/amd64` and `linux/arm64`.
 
 The full guide (HTTPS, first user, backups, app updates) is in [server/README.md](server/README.md).
 

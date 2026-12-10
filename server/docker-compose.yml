@@ -1,11 +1,16 @@
 # SSHPro backend. Copy .env.example to .env and fill it in first.
+#
+#   docker compose pull && docker compose up -d   # published image
+#   docker compose up -d --build                  # build it here instead
 services:
   sshpro:
+    # Published by .github/workflows/server-image.yml. SSHPRO_VERSION in .env
+    # pins a version (e.g. 1.0.0); without it, the latest one.
+    image: ghcr.io/emilkoto/sshpro-server:${SSHPRO_VERSION:-latest}
     build:
       context: .
       args:
         VERSION: ${SSHPRO_VERSION:-dev}
-    image: sshpro-server:${SSHPRO_VERSION:-dev}
     restart: unless-stopped
     env_file: .env
     environment:
