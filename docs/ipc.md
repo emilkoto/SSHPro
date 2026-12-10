@@ -4,7 +4,7 @@ Tauri commands (`invoke`) that the React UI uses to talk to the Rust core. All f
 
 Fixed rule: **no command returns stored secrets** (passwords, passphrases, private keys). The UI only sends them when the user types them.
 
-Data lives in an encrypted local vault (SQLite) and, when signed in, is synced with the backend (see the "Account, teams and sync" section). Remembered passwords and passphrases stay in each device's system keychain: they are not synced.
+Data lives in an encrypted local vault (SQLite) and, when signed in, is synced with the backend (see the "Account, teams and sync" section). Remembered passwords and passphrases stay in each device's system keychain: they are not synced, unless the user chooses to store a key's passphrase with the key (see "Stored keys").
 
 ## Types
 
@@ -30,7 +30,8 @@ type SshKey = {
   key_type: string | null;    // "ssh-ed25519"...; null if it can't be known without the passphrase
   fingerprint: string | null; // "SHA256:..."; null in the same case
   encrypted: boolean;         // passphrase-protected
-  passphrase_saved: boolean;  // the passphrase is in the keychain
+  passphrase_saved: boolean;  // the passphrase is in this device's keychain
+  passphrase_shared: boolean; // the passphrase is stored with the key and synced with it
 };
 
 type Host = {
@@ -70,6 +71,7 @@ type Vault = { categories: Category[]; hosts: Host[]; keys: SshKey[] };
 | `key_import` | — | `SshKey \| null` — opens the native file picker; `null` if the user cancels |
 | `key_rename` | `{ id: Id; name: string }` | `SshKey` |
 | `key_forget_passphrase` | `{ id: Id }` | `SshKey` |
+| `key_set_passphrase` | `{ id: Id; passphrase: string \| null }` | `SshKey` — stores the passphrase with the key, or removes it with `null`; error if it does not open the key |
 | `key_delete` | `{ id: Id }` | `void` — error if any host uses it |
 | `category_delete` | `{ id: Id }` | `void` — its hosts and subcategories move up one level |
 
@@ -84,6 +86,11 @@ Validation in the core: non-empty name and username; at least one endpoint, with
 `key_import` reads the chosen file **inside the core**: the UI never sees the key's contents. The initial name is the file name. Importing the same key twice (same fingerprint) returns the existing one.
 
 The key is stored encrypted in the vault of the chosen team and is synced with your other devices and with the members of that team.
+
+A key's passphrase can be kept in two places:
+
+- **In this device's keychain** (`passphrase_saved`), when the user ticks "remember" on the prompt while connecting. It never leaves the device; `key_forget_passphrase` removes it.
+- **With the key** (`passphrase_shared`), set with `key_set_passphrase` or `keep_passphrase`. It is part of the key's encrypted item, so it syncs with it: the user's other devices and the team's members connect without being asked. Like the private key, it never reaches the UI. When connecting, this one is tried first.
 
 ## Terminal sessions
 
@@ -356,7 +363,7 @@ type Language = "es" | "en";
 |---|---|---|
 | `key_import` | `{ team_id: Id \| null }` | `SshKey \| null` — file picker; if `<file>.pub` exists next to the private key, it is stored too |
 | `key_add` | `{ team_id: Id \| null; name: string; private_key: string; public_key: string \| null }` | `SshKey` — key pasted as text |
-| `key_generate` | `{ team_id: Id \| null; name: string; algorithm: KeyAlgorithm; passphrase: string \| null }` | `SshKey` — new pair; `public_key` comes filled in |
+| `key_generate` | `{ team_id: Id \| null; name: string; algorithm: KeyAlgorithm; passphrase: string \| null; keep_passphrase: boolean }` | `SshKey` — new pair; `public_key` comes filled in. `keep_passphrase` stores the passphrase with the key (see `key_set_passphrase`) |
 | `key_set_public` | `{ id: Id; public_key: string }` | `SshKey` — adds or changes the public key of a stored key |
 | `key_delete` | `{ id: Id }` | `void` — **no longer fails if in use**: the hosts that used it switch to `{ type: "password" }` |
 | `host_set_category` | `{ id: Id; category_id: Id \| null }` | `Host` — move (drag and drop) |

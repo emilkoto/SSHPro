@@ -70,6 +70,7 @@ export function createMockBackend(): Backend {
       fingerprint: fakeFingerprint("deploy_ed25519"),
       encrypted: false,
       passphrase_saved: false,
+      passphrase_shared: false,
       public_key: fakePublicKey("ssh-ed25519", "deploy_ed25519", "deploy_ed25519"),
     },
     {
@@ -80,6 +81,7 @@ export function createMockBackend(): Backend {
       fingerprint: null,
       encrypted: true,
       passphrase_saved: false,
+      passphrase_shared: false,
       public_key: null,
     },
   ];
@@ -204,6 +206,7 @@ export function createMockBackend(): Backend {
           fingerprint: fakeFingerprint("ops_ed25519"),
           encrypted: false,
           passphrase_saved: false,
+          passphrase_shared: false,
           public_key: fakePublicKey("ssh-ed25519", "ops_ed25519", "ops_ed25519"),
         },
       ],
@@ -376,7 +379,7 @@ export function createMockBackend(): Backend {
     const savedKey = auth.type === "key" ? keys.find((k) => k.id === auth.key_id) : undefined;
     if (auth.type === "key" && !savedKey) return close(s, t("mock.hostKeyGone"), null);
     const needsSecret = savedKey
-      ? savedKey.encrypted && !savedKey.passphrase_saved
+      ? savedKey.encrypted && !savedKey.passphrase_saved && !savedKey.passphrase_shared
       : !host.password_saved;
     if (needsSecret) {
       const kind = auth.type === "password" ? "password" : "passphrase";
@@ -568,6 +571,7 @@ export function createMockBackend(): Backend {
         fingerprint: encrypted ? null : fakeFingerprint(name),
         encrypted,
         passphrase_saved: false,
+        passphrase_shared: false,
         // Como si junto a la privada hubiera un `<archivo>.pub`.
         public_key: fakePublicKey("ssh-ed25519", name, name),
       };
@@ -622,13 +626,24 @@ export function createMockBackend(): Backend {
         fingerprint,
         encrypted,
         passphrase_saved: false,
+        passphrase_shared: false,
         public_key: given ?? (keyType ? fakePublicKey(keyType, name, text) : null),
       };
       keys.push(key);
       sim.touch();
       return clone(key);
     },
-    async keyGenerate(teamId, name, algorithm: KeyAlgorithm, passphrase) {
+    async keySetPassphrase(id, passphrase) {
+      const k = findKey(id);
+      sim.assertWritable(k.team_id);
+      if (passphrase !== null && !k.encrypted) throw t("mock.keyNoPassphrase");
+      // Simulación: «mal» es la passphrase que no abre ninguna clave.
+      if (passphrase === "mal") throw t("mock.keyWrongPassphrase");
+      k.passphrase_shared = passphrase !== null;
+      sim.touch();
+      return clone(k);
+    },
+    async keyGenerate(teamId, name, algorithm: KeyAlgorithm, passphrase, keepPassphrase) {
       const team = sim.resolveTeam(teamId);
       sim.assertWritable(team);
       if (!name.trim()) throw t("mock.nameEmpty");
@@ -644,6 +659,7 @@ export function createMockBackend(): Backend {
         fingerprint: fakeFingerprint(seed),
         encrypted: Boolean(passphrase),
         passphrase_saved: false,
+        passphrase_shared: Boolean(passphrase) && keepPassphrase,
         public_key: fakePublicKey(keyType, name, seed),
       };
       keys.push(key);

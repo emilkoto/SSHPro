@@ -182,11 +182,36 @@ async fn key_generate(
     name: String,
     algorithm: KeyAlgorithm,
     passphrase: Option<String>,
+    keep_passphrase: bool,
 ) -> CommandResult<SshKey> {
     let store = state.store.clone();
     // RSA takes seconds: keep it off the async workers.
     tauri::async_runtime::spawn_blocking(move || {
-        store.generate_key(team_id, &name, algorithm, passphrase.as_deref())
+        store.generate_key(
+            team_id,
+            &name,
+            algorithm,
+            passphrase.as_deref(),
+            keep_passphrase,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(message)
+}
+
+/// Stores the key's passphrase with the key, so that it syncs with it
+/// (`Some`), or removes it (`None`). The passphrase is checked first.
+#[tauri::command(rename_all = "snake_case")]
+async fn key_set_passphrase(
+    state: State<'_, AppState>,
+    id: Uuid,
+    passphrase: Option<String>,
+) -> CommandResult<SshKey> {
+    let store = state.store.clone();
+    // Checking it derives the key, which can be slow.
+    tauri::async_runtime::spawn_blocking(move || {
+        store.set_key_passphrase(id, passphrase.as_deref())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1204,6 +1229,7 @@ pub fn run() {
             update_install,
             key_rename,
             key_forget_passphrase,
+            key_set_passphrase,
             key_delete,
             session_open,
             session_write,

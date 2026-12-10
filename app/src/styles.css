@@ -4135,13 +4135,13 @@ body.is-dragging-dock * {
   font-size: 12px;
 }
 
-.keys {
+.kbd-keys {
   display: inline-flex;
   align-items: center;
   gap: 8px;
 }
 
-.keys__or {
+.kbd-keys__or {
   color: var(--faint);
   font-size: 11px;
 }
@@ -4197,4 +4197,22 @@ kbd {
   .setting {
     flex-wrap: wrap;
   }
+}
+
+/* Claves: guardar la passphrase con la clave. */
+.keys__passphrase {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.keys__passphrase input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.keys__passphrase .field__hint {
+  flex-basis: 100%;
 }

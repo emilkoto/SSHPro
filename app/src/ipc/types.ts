@@ -28,6 +28,8 @@ export type SshKey = {
   fingerprint: string | null;
   encrypted: boolean;
   passphrase_saved: boolean;
+  /** La passphrase va guardada con la clave y se sincroniza con ella: nadie que tenga la clave tiene que escribirla. */
+  passphrase_shared: boolean;
   /** Línea OpenSSH ("ssh-ed25519 AAAA… comentario"); null si no se conoce. */
   public_key: string | null;
 };

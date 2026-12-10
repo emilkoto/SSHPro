@@ -80,6 +80,9 @@ pub struct BundleKey {
     pub encrypted: bool,
     /// The private key.
     pub material: String,
+    /// Its passphrase, when it was stored with the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passphrase: Option<String>,
 }
 
 impl std::fmt::Debug for BundleKey {

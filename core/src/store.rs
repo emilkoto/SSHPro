@@ -109,6 +109,10 @@ enum Body {
         public_key: Option<String>,
         encrypted: bool,
         material: String,
+        /// The key's passphrase, when the user chose to keep it with the key
+        /// so that everyone who has the key can use it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        passphrase: Option<String>,
     },
     /// The team's display name; its item id is the team id.
     TeamMeta { name: String },
@@ -168,6 +172,8 @@ struct Cache {
     hosts: Vec<Host>,
     keys: Vec<SshKey>,
     materials: HashMap<Uuid, Zeroizing<String>>,
+    /// Passphrases stored with their key, by key id.
+    passphrases: HashMap<Uuid, Zeroizing<String>>,
 }
 
 struct Inner {
@@ -278,6 +284,11 @@ impl Store {
             .get(&id)
             .cloned()
             .ok_or(CoreError::NotFound("clave"))
+    }
+
+    /// The passphrase stored with the key, if any. Must never be sent to the UI.
+    pub fn key_passphrase(&self, id: Uuid) -> Option<Zeroizing<String>> {
+        self.lock().cache.passphrases.get(&id).cloned()
     }
 
     // ----- hosts ---------------------------------------------------------
@@ -656,6 +667,7 @@ impl Store {
                 public_key: info.public_key,
                 encrypted: info.encrypted,
                 material: content.to_string(),
+                passphrase: None,
             },
         )?;
         inner.reload()?;
@@ -678,6 +690,7 @@ impl Store {
         name: &str,
         algorithm: keys::KeyAlgorithm,
         passphrase: Option<&str>,
+        keep_passphrase: bool,
     ) -> Result<SshKey> {
         let name = name.trim();
         if name.is_empty() {
@@ -692,7 +705,61 @@ impl Store {
         // Fail before the slow part if the team cannot take it.
         self.lock().item_team(None, team_id)?;
         let (material, public) = keys::generate(algorithm, name, passphrase)?;
-        self.add_key(team_id, name, &material, Some(&public))
+        let key = self.add_key(team_id, name, &material, Some(&public))?;
+        match passphrase.filter(|p| keep_passphrase && !p.is_empty()) {
+            Some(passphrase) => self.set_key_passphrase(key.id, Some(passphrase)),
+            None => Ok(key),
+        }
+    }
+
+    /// Stores the key's passphrase with the key (`Some`), so that it syncs
+    /// with it and nobody who has the key is asked for it, or removes it
+    /// (`None`). The passphrase is checked against the key first; slow for
+    /// keys with a strong KDF.
+    pub fn set_key_passphrase(&self, id: Uuid, passphrase: Option<&str>) -> Result<SshKey> {
+        if let Some(passphrase) = passphrase {
+            let key = self.key(id)?;
+            if !key.encrypted {
+                return Err(CoreError::Invalid(
+                    tr(
+                        "Esa clave no tiene passphrase",
+                        "That key has no passphrase",
+                    )
+                    .into(),
+                ));
+            }
+            // Checked outside the lock: deriving the key can take a while.
+            let material = self.key_material(id)?;
+            if !keys::unlocks(&material, passphrase) {
+                return Err(CoreError::Invalid(
+                    tr(
+                        "La passphrase no abre esa clave",
+                        "The passphrase does not open that key",
+                    )
+                    .into(),
+                ));
+            }
+        }
+        let mut inner = self.lock();
+        let key = inner.key(id)?;
+        match passphrase {
+            Some(passphrase) => {
+                let passphrase = Zeroizing::new(passphrase.to_string());
+                inner.cache.passphrases.insert(id, passphrase);
+            }
+            None => {
+                inner.cache.passphrases.remove(&id);
+            }
+        }
+        let body = inner.key_body(&key)?;
+        let stored = inner.put(key.team_id, id, &body);
+        // On failure this also puts the cache back as it was.
+        inner.reload()?;
+        stored?;
+        let key = inner.key(id)?;
+        drop(inner);
+        self.notify();
+        Ok(key)
     }
 
     pub fn rename_key(&self, id: Uuid, name: &str) -> Result<SshKey> {
@@ -810,6 +877,7 @@ impl Store {
                     public_key,
                     encrypted,
                     material,
+                    passphrase,
                 } = inner.key_body(key)?
                 else {
                     continue;
@@ -822,6 +890,7 @@ impl Store {
                     public_key,
                     encrypted,
                     material,
+                    passphrase,
                 });
             }
             bundle.teams.push(BundleTeam {
@@ -945,6 +1014,10 @@ impl Store {
                             fingerprint: info.fingerprint.clone(),
                             public_key: info.public_key,
                             encrypted: info.encrypted,
+                            // Kept only if it still opens the key.
+                            passphrase: k
+                                .passphrase
+                                .filter(|p| info.encrypted && keys::unlocks(&k.material, p)),
                             material: k.material,
                         },
                     )?;
@@ -1630,6 +1703,7 @@ impl Store {
                     public_key: k.public_key,
                     encrypted: k.encrypted,
                     material,
+                    passphrase: None,
                 },
             )?;
             if k.passphrase_saved {
@@ -1849,6 +1923,11 @@ impl Inner {
             public_key: key.public_key.clone(),
             encrypted: key.encrypted,
             material: material.as_str().to_string(),
+            passphrase: self
+                .cache
+                .passphrases
+                .get(&key.id)
+                .map(|p| p.as_str().to_string()),
         })
     }
 
@@ -2165,8 +2244,13 @@ impl Inner {
                         public_key,
                         encrypted,
                         material,
+                        passphrase,
                     } => {
                         cache.materials.insert(id, Zeroizing::new(material));
+                        let passphrase_shared = passphrase.is_some();
+                        if let Some(passphrase) = passphrase {
+                            cache.passphrases.insert(id, Zeroizing::new(passphrase));
+                        }
                         cache.keys.push(SshKey {
                             id,
                             team_id,
@@ -2176,6 +2260,7 @@ impl Inner {
                             public_key,
                             encrypted,
                             passphrase_saved: flags.contains(&id),
+                            passphrase_shared,
                         });
                     }
                     Body::TeamMeta { name } => {
@@ -2834,6 +2919,55 @@ mod tests {
     }
 
     #[test]
+    fn a_passphrase_can_be_kept_with_its_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+
+        // Generated with the passphrase kept: nobody is asked for it.
+        let kept = store
+            .generate_key(
+                None,
+                "compartida",
+                keys::KeyAlgorithm::Ed25519,
+                Some("zanahoria-42"),
+                true,
+            )
+            .unwrap();
+        assert!(kept.encrypted && kept.passphrase_shared);
+        assert_eq!(
+            store.key_passphrase(kept.id).unwrap().as_str(),
+            "zanahoria-42"
+        );
+
+        // It is checked against the key, and only makes sense with one.
+        let plain = store.add_key(None, "abierta", &test_key(), None).unwrap();
+        assert!(store
+            .set_key_passphrase(plain.id, Some("zanahoria-42"))
+            .is_err());
+        assert!(store.set_key_passphrase(kept.id, Some("otra")).is_err());
+        assert_eq!(
+            store.key_passphrase(kept.id).unwrap().as_str(),
+            "zanahoria-42"
+        );
+
+        // Other changes to the key keep it.
+        let renamed = store.rename_key(kept.id, "renombrada").unwrap();
+        assert!(renamed.passphrase_shared);
+        assert_eq!(
+            store.key_passphrase(kept.id).unwrap().as_str(),
+            "zanahoria-42"
+        );
+
+        // The key details the UI gets never carry it.
+        let json = serde_json::to_string(&store.vault()).unwrap();
+        assert!(!json.contains("zanahoria-42"));
+
+        let key = store.set_key_passphrase(kept.id, None).unwrap();
+        assert!(key.encrypted && !key.passphrase_shared);
+        assert!(store.key_passphrase(kept.id).is_none());
+    }
+
+    #[test]
     fn pasted_and_generated_keys_and_deleting_one_in_use() {
         let dir = tempfile::tempdir().unwrap();
         let store = open(dir.path());
@@ -2843,9 +2977,17 @@ mod tests {
         assert!(line.starts_with("ssh-ed25519 "));
 
         let generated = store
-            .generate_key(None, "nueva", keys::KeyAlgorithm::EcdsaP256, Some("frase"))
+            .generate_key(
+                None,
+                "nueva",
+                keys::KeyAlgorithm::EcdsaP256,
+                Some("frase"),
+                false,
+            )
             .unwrap();
         assert!(generated.encrypted);
+        assert!(!generated.passphrase_shared);
+        assert!(store.key_passphrase(generated.id).is_none());
         assert_eq!(generated.key_type.as_deref(), Some("ecdsa-sha2-nistp256"));
         assert!(generated.public_key.unwrap().ends_with(" nueva"));
         // The public key of one key cannot be attached to another.
@@ -3076,6 +3218,7 @@ mod tests {
                     public_key: None,
                     encrypted: false,
                     material: "no soy una clave".into(),
+                    passphrase: None,
                 }],
             }],
         };

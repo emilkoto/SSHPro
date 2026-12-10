@@ -5,6 +5,8 @@ export const mock = {
   "mock.publicKeyInvalid": "La clave pública no es válida",
   "mock.publicKeyMismatch": "La clave pública no corresponde a la privada",
   "mock.nameEmpty": "El nombre no puede estar vacío",
+  "mock.keyNoPassphrase": "Esa clave no tiene passphrase",
+  "mock.keyWrongPassphrase": "La passphrase no abre esa clave",
   "mock.usernameEmpty": "El usuario no puede estar vacío",
   "mock.endpointRequired": "Hace falta al menos un endpoint",
   "mock.endpointAddressEmpty": "La dirección del endpoint no puede estar vacía",

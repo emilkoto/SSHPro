@@ -278,6 +278,7 @@ export function createMockAccount(store: MockStore) {
       fingerprint: fakeFingerprint("infra_ed25519"),
       encrypted: false,
       passphrase_saved: false,
+      passphrase_shared: false,
       public_key: null,
     };
     archive.keys.push(key);

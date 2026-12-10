@@ -257,9 +257,11 @@ export function HostEditor({
             )}
             {selectedKey?.encrypted && (
               <span className="muted field__hint">
-                {selectedKey.passphrase_saved
-                  ? t("hostEditor.passphraseSaved")
-                  : t("hostEditor.passphraseAsked")}
+                {selectedKey.passphrase_shared
+                  ? t("hostEditor.passphraseShared")
+                  : selectedKey.passphrase_saved
+                    ? t("hostEditor.passphraseSaved")
+                    : t("hostEditor.passphraseAsked")}
               </span>
             )}
           </div>

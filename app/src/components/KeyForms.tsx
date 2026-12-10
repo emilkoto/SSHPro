@@ -8,7 +8,8 @@ type FormProps = {
   formId: string;
   busy: boolean;
   onBusy: (busy: boolean) => void;
-  onDone: (key: SshKey) => void;
+  /** `warning`: la clave se guardó, pero algo secundario falló (p. ej. su passphrase). */
+  onDone: (key: SshKey, warning?: string) => void;
 };
 
 const looksPrivate = (text: string) => /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text);
@@ -18,6 +19,7 @@ export function KeyPasteForm({ teamId, formId, busy, onBusy, onDone }: FormProps
   const [name, setName] = useState("");
   const [privateKey, setPrivateKey] = useState("");
   const [publicKey, setPublicKey] = useState("");
+  const [passphrase, setPassphrase] = useState("");
   const [showErrors, setShowErrors] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
 
@@ -44,7 +46,15 @@ export function KeyPasteForm({ teamId, formId, busy, onBusy, onDone }: FormProps
         publicKey.trim() || null,
       );
       setPrivateKey(""); // no se conserva en la interfaz
-      onDone(key);
+      const secret = passphrase;
+      setPassphrase("");
+      if (!secret || !key.encrypted) return onDone(key);
+      // La clave ya está guardada: si su passphrase no vale, se avisa y se puede poner después.
+      try {
+        onDone(await backend.keySetPassphrase(key.id, secret));
+      } catch (err) {
+        onDone(key, t("keys.passphraseNotStored", { error: errorMessage(err) }));
+      }
     } catch (err) {
       setServerError(errorMessage(err));
     } finally {
@@ -109,6 +119,19 @@ export function KeyPasteForm({ teamId, formId, busy, onBusy, onDone }: FormProps
           {t("keyForms.publicHint")}
         </span>
       </label>
+      <label className="field">
+        <span className="field__label">
+          {t("keyForms.pastePassphrase")} <span className="muted">{t("keyForms.optional")}</span>
+        </span>
+        <input
+          type="password"
+          value={passphrase}
+          onChange={(e) => setPassphrase(e.target.value)}
+          autoComplete="off"
+          disabled={busy}
+        />
+        <span className="muted field__hint">{t("keyForms.pastePassphraseHint")}</span>
+      </label>
       {serverError && (
         <p className="form-error" role="alert">
           {serverError}
@@ -134,6 +157,7 @@ export function KeyGenerateForm({ teamId, formId, busy, onBusy, onDone }: FormPr
   const [algorithm, setAlgorithm] = useState<KeyAlgorithm>("ed25519");
   const [passphrase, setPassphrase] = useState("");
   const [repeat, setRepeat] = useState("");
+  const [keep, setKeep] = useState(true);
   const [showErrors, setShowErrors] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
 
@@ -150,7 +174,13 @@ export function KeyGenerateForm({ teamId, formId, busy, onBusy, onDone }: FormPr
     onBusy(true);
     setServerError(null);
     try {
-      const key = await backend.keyGenerate(teamId, name.trim(), algorithm, passphrase || null);
+      const key = await backend.keyGenerate(
+        teamId,
+        name.trim(),
+        algorithm,
+        passphrase || null,
+        keep && passphrase !== "",
+      );
       setPassphrase("");
       setRepeat("");
       onDone(key);
@@ -225,6 +255,20 @@ export function KeyGenerateForm({ teamId, formId, busy, onBusy, onDone }: FormPr
       <p className="muted field__hint">
         {t("keyForms.passphraseHint")}
       </p>
+      {passphrase !== "" && (
+        <div>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={keep}
+              onChange={(e) => setKeep(e.target.checked)}
+              disabled={busy}
+            />
+            <span>{t("keyForms.keepPassphrase")}</span>
+          </label>
+          <p className="muted field__hint">{t("keyForms.keepPassphraseHint")}</p>
+        </div>
+      )}
       {serverError && (
         <p className="form-error" role="alert">
           {serverError}

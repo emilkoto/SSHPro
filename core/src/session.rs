@@ -488,6 +488,16 @@ impl SessionTask {
             Err(e) => return Err(CoreError::KeyUnreadable(e.to_string())),
         }
 
+        // A passphrase stored with the key comes first; if it no longer opens
+        // the key, the one remembered on this computer gets its turn.
+        if let Remembered::Key { key_id, .. } = slot {
+            if let Some(shared) = self.store.key_passphrase(key_id) {
+                if let Ok(key) = source.clone().decode(Some(shared.to_string())).await {
+                    return Ok(key);
+                }
+            }
+        }
+
         let mut saved = self.recall(slot)?;
         let mut retry = false;
         for _ in 0..MAX_SECRET_ATTEMPTS {

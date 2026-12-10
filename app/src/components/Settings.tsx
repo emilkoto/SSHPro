@@ -387,8 +387,8 @@ export function Settings({ section, onSection, onClose, keys, account, about, on
                         <div className="setting__title">{t(item.label)}</div>
                         <div className="setting__control">
                           {item.keys.map((k, i) => (
-                            <span key={k} className="keys">
-                              {i > 0 && <span className="keys__or">{t("settings.shortcuts.or")}</span>}
+                            <span key={k} className="kbd-keys">
+                              {i > 0 && <span className="kbd-keys__or">{t("settings.shortcuts.or")}</span>}
                               <kbd>{k}</kbd>
                             </span>
                           ))}

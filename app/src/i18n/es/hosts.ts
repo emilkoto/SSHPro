@@ -28,6 +28,7 @@ export const hosts = {
   "hostEditor.keyMissing": "La clave de este host ya no existe. Elige otra.",
   "hostEditor.passphraseSaved": "Protegida con passphrase (guardada en el llavero).",
   "hostEditor.passphraseAsked": "Protegida con passphrase: se pedirá al conectar.",
+  "hostEditor.passphraseShared": "Protegida con passphrase (guardada con la clave).",
   "hostEditor.keyPath": "Ruta de la clave privada",
   "hostEditor.keyPathHint": "— solo vale en este equipo; no se comparte",
   "hostEditor.secretSaved": "Hay un secreto guardado en el llavero del sistema para este host.",
@@ -96,7 +97,19 @@ export const hosts = {
   "keys.newNameAria": "Nuevo nombre de {name}",
   "keys.noFingerprint": "huella no disponible sin la passphrase",
   "keys.tagEncrypted": "protegida con passphrase",
-  "keys.tagPassphraseSaved": "passphrase guardada",
+  "keys.tagPassphraseSaved": "passphrase en el llavero de este equipo",
+  "keys.tagPassphraseShared": "passphrase guardada con la clave",
+  "keys.storePassphrase": "Guardar passphrase…",
+  "keys.storePassphraseTitle":
+    "Guardar la passphrase con la clave: se sincroniza con ella y nadie que tenga la clave tendrá que escribirla",
+  "keys.removePassphrase": "Quitar passphrase guardada",
+  "keys.removePassphraseTitle": "Deja de guardarla con la clave: se volverá a pedir al conectar",
+  "keys.passphraseOf": "Passphrase de {name}",
+  "keys.passphraseRequired": "Escribe la passphrase.",
+  "keys.savePassphrase": "Guardar con la clave",
+  "keys.passphraseNote":
+    "Se guarda cifrada junto a la clave y se sincroniza con ella. Quien tenga la clave podrá usarla sin escribirla.",
+  "keys.passphraseNotStored": "La clave se ha guardado, pero no su passphrase: {error}",
   "keys.usedBy": { one: "usada por {count} host", other: "usada por {count} hosts" },
   "keys.unused": "sin usar",
   "keys.publicPlaceholder": "ssh-ed25519 AAAA… comentario",
@@ -132,7 +145,13 @@ export const hosts = {
   "keyForms.passphrase": "Passphrase",
   "keyForms.repeatPassphrase": "Repetir passphrase",
   "keyForms.passphraseHint":
-    "Con passphrase, la clave privada se guarda protegida con ella y se te pedirá al conectar. La passphrase no se guarda.",
+    "Con passphrase, la clave privada se guarda protegida con ella.",
+  "keyForms.keepPassphrase": "Guardar la passphrase con la clave",
+  "keyForms.keepPassphraseHint":
+    "Se sincroniza con la clave: tus otros equipos y los miembros del team la usan sin que se les pida. Sin marcar, se pedirá al conectar en cada equipo.",
+  "keyForms.pastePassphrase": "Passphrase de la clave",
+  "keyForms.pastePassphraseHint":
+    "Solo si la clave tiene passphrase y quieres guardarla con ella, para que nadie tenga que escribirla al conectar.",
 
   // --- Exportar / importar ---
   "backup.title": "Exportar / importar",

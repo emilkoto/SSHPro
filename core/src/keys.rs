@@ -39,6 +39,12 @@ pub enum KeyAlgorithm {
     Rsa4096,
 }
 
+/// Whether `passphrase` opens the encrypted private key `content`. Slow for
+/// keys with a strong KDF.
+pub fn unlocks(content: &str, passphrase: &str) -> bool {
+    russh::keys::decode_secret_key(content, Some(passphrase)).is_ok()
+}
+
 /// Checks that `content` is a private key and extracts its public details.
 pub fn inspect(content: &str) -> Result<KeyInfo> {
     let trimmed = content.trim_start();

@@ -26,6 +26,7 @@ export const hosts: Translation<typeof es> = {
   "hostEditor.keyMissing": "This host's key no longer exists. Choose another one.",
   "hostEditor.passphraseSaved": "Passphrase-protected (saved in the keychain).",
   "hostEditor.passphraseAsked": "Passphrase-protected: you'll be asked for it when connecting.",
+  "hostEditor.passphraseShared": "Passphrase-protected (stored with the key).",
   "hostEditor.keyPath": "Private key path",
   "hostEditor.keyPathHint": "— only valid on this computer; not shared",
   "hostEditor.secretSaved": "A secret for this host is saved in the system keychain.",
@@ -93,7 +94,19 @@ export const hosts: Translation<typeof es> = {
   "keys.newNameAria": "New name for {name}",
   "keys.noFingerprint": "fingerprint unavailable without the passphrase",
   "keys.tagEncrypted": "passphrase-protected",
-  "keys.tagPassphraseSaved": "passphrase saved",
+  "keys.tagPassphraseSaved": "passphrase in this device's keychain",
+  "keys.tagPassphraseShared": "passphrase stored with the key",
+  "keys.storePassphrase": "Store passphrase…",
+  "keys.storePassphraseTitle":
+    "Store the passphrase with the key: it syncs with it and nobody who has the key will need to type it",
+  "keys.removePassphrase": "Remove stored passphrase",
+  "keys.removePassphraseTitle": "Stop storing it with the key: it will be asked for again when connecting",
+  "keys.passphraseOf": "Passphrase of {name}",
+  "keys.passphraseRequired": "Enter the passphrase.",
+  "keys.savePassphrase": "Store with the key",
+  "keys.passphraseNote":
+    "It's stored encrypted next to the key and syncs with it. Whoever has the key can use it without typing it.",
+  "keys.passphraseNotStored": "The key was saved, but not its passphrase: {error}",
   "keys.usedBy": { one: "used by {count} host", other: "used by {count} hosts" },
   "keys.unused": "unused",
   "keys.publicPlaceholder": "ssh-ed25519 AAAA… comment",
@@ -127,8 +140,13 @@ export const hosts: Translation<typeof es> = {
   "keyForms.rsaHint": "Generating an RSA key takes a few seconds.",
   "keyForms.passphrase": "Passphrase",
   "keyForms.repeatPassphrase": "Repeat passphrase",
-  "keyForms.passphraseHint":
-    "With a passphrase, the private key is stored protected by it and you'll be asked for it when connecting. The passphrase itself is not saved.",
+  "keyForms.passphraseHint": "With a passphrase, the private key is stored protected by it.",
+  "keyForms.keepPassphrase": "Store the passphrase with the key",
+  "keyForms.keepPassphraseHint":
+    "It syncs with the key: your other devices and the team's members use it without being asked. Unticked, it's asked for when connecting on each device.",
+  "keyForms.pastePassphrase": "Key passphrase",
+  "keyForms.pastePassphraseHint":
+    "Only if the key has a passphrase and you want to store it with the key, so nobody has to type it when connecting.",
 
   "backup.title": "Export / import",
   "backup.tabsAria": "Export or import",

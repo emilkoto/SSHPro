@@ -20,7 +20,7 @@ type Props = {
   onClose: () => void;
 };
 
-type RowMode = { id: Id; kind: "rename" | "delete" | "public" } | null;
+type RowMode = { id: Id; kind: "rename" | "delete" | "public" | "passphrase" } | null;
 /** Lista, formulario de pegar o de generar, o la clave recién generada. */
 type View = { kind: "list" } | { kind: "paste" } | { kind: "generate" } | { kind: "created"; key: SshKey };
 
@@ -32,6 +32,7 @@ export function KeysDialog({ keys, hosts, teamId, teamName, readonly, onChanged,
   const [mode, setMode] = useState<RowMode>(null);
   const [name, setName] = useState("");
   const [publicKey, setPublicKey] = useState("");
+  const [passphrase, setPassphrase] = useState("");
   const [view, setView] = useState<View>(LIST);
 
   const usedBy = (id: Id) => hosts.filter((h) => h.auth.type === "key" && h.auth.key_id === id);
@@ -73,6 +74,41 @@ export function KeysDialog({ keys, hosts, teamId, teamName, readonly, onChanged,
       return;
     }
     void run(() => backend.keySetPublic(key.id, line));
+  };
+
+  const askPassphrase = (key: SshKey) => {
+    setPassphrase("");
+    setError(null);
+    setMode({ id: key.id, kind: "passphrase" });
+  };
+
+  const submitPassphrase = (e: FormEvent, key: SshKey) => {
+    e.preventDefault();
+    if (!passphrase) {
+      setError(t("keys.passphraseRequired"));
+      return;
+    }
+    void run(async () => {
+      await backend.keySetPassphrase(key.id, passphrase);
+      setPassphrase(""); // no se conserva en la interfaz
+    });
+  };
+
+  /** Archivo importado: si la clave está protegida, se ofrece guardar su passphrase en el momento. */
+  const importFile = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const key = await backend.keyImport(teamId);
+      await onChanged();
+      if (key?.encrypted && !key.passphrase_shared && !readonly) askPassphrase(key);
+      else setMode(null);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const open = (next: View) => {
@@ -125,9 +161,10 @@ export function KeysDialog({ keys, hosts, teamId, teamName, readonly, onChanged,
           <KeyPasteForm
             {...formProps}
             formId="key-form"
-            onDone={() => {
+            onDone={(_key, warning) => {
               void onChanged();
               setView(LIST);
+              if (warning) setError(warning);
             }}
           />
         )}
@@ -193,7 +230,7 @@ export function KeysDialog({ keys, hosts, teamId, teamName, readonly, onChanged,
                 className="btn"
                 disabled={busy}
                 title={t("keys.importFileTitle")}
-                onClick={() => void run(() => backend.keyImport(teamId))}
+                onClick={() => void importFile()}
               >
                 <IconUpload /> {t("keys.importFile")}
               </button>
@@ -265,7 +302,10 @@ export function KeysDialog({ keys, hosts, teamId, teamName, readonly, onChanged,
                   </div>
                   <div className="keys__badges">
                     {key.encrypted && <span className="tag">{t("keys.tagEncrypted")}</span>}
-                    {key.passphrase_saved && (
+                    {key.passphrase_shared && (
+                      <span className="tag tag--accent">{t("keys.tagPassphraseShared")}</span>
+                    )}
+                    {key.passphrase_saved && !key.passphrase_shared && (
                       <span className="tag tag--accent">{t("keys.tagPassphraseSaved")}</span>
                     )}
                     <span className="tag" title={usersText || undefined}>
@@ -319,6 +359,27 @@ export function KeysDialog({ keys, hosts, teamId, teamName, readonly, onChanged,
                       )}
                     </div>
                   )}
+                  {rowMode === "passphrase" && (
+                    <form className="keys__passphrase" onSubmit={(e) => submitPassphrase(e, key)}>
+                      <input
+                        type="password"
+                        value={passphrase}
+                        onChange={(e) => setPassphrase(e.target.value)}
+                        aria-label={t("keys.passphraseOf", { name: key.name })}
+                        placeholder={t("keyForms.passphrase")}
+                        autoComplete="off"
+                        disabled={busy}
+                        autoFocus
+                      />
+                      <button type="submit" className="btn btn--sm btn--primary" disabled={busy}>
+                        {t("keys.savePassphrase")}
+                      </button>
+                      <button type="button" className="btn btn--sm" onClick={() => setMode(null)}>
+                        {t("common.cancel")}
+                      </button>
+                      <span className="muted field__hint">{t("keys.passphraseNote")}</span>
+                    </form>
+                  )}
                   {rowMode === "delete" && (
                     <div className="keys__confirm" role="alert">
                       <div className="keys__confirm-text">
@@ -348,6 +409,26 @@ export function KeysDialog({ keys, hosts, teamId, teamName, readonly, onChanged,
                   )}
                 </div>
                 <div className="keys__actions">
+                  {!readonly && key.encrypted && !key.passphrase_shared && (
+                    <button
+                      className="btn btn--sm"
+                      disabled={busy}
+                      title={t("keys.storePassphraseTitle")}
+                      onClick={() => askPassphrase(key)}
+                    >
+                      {t("keys.storePassphrase")}
+                    </button>
+                  )}
+                  {!readonly && key.passphrase_shared && (
+                    <button
+                      className="btn btn--sm"
+                      disabled={busy}
+                      title={t("keys.removePassphraseTitle")}
+                      onClick={() => void run(() => backend.keySetPassphrase(key.id, null))}
+                    >
+                      {t("keys.removePassphrase")}
+                    </button>
+                  )}
                   {key.passphrase_saved && (
                     <button
                       className="btn btn--sm"

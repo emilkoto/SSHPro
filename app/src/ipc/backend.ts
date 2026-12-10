@@ -65,7 +65,14 @@ export interface Backend {
     name: string,
     algorithm: KeyAlgorithm,
     passphrase: string | null,
+    /** Guardar la passphrase con la clave (ver `keySetPassphrase`). */
+    keepPassphrase: boolean,
   ): Promise<SshKey>;
+  /**
+   * Guarda la passphrase con la clave, para que se sincronice con ella y nadie que la tenga
+   * deba escribirla; con null, la quita. Rechaza si la passphrase no abre la clave.
+   */
+  keySetPassphrase(id: Id, passphrase: string | null): Promise<SshKey>;
   /** Añade o cambia la pública de una clave guardada. */
   keySetPublic(id: Id, publicKey: string): Promise<SshKey>;
   /** No falla si está en uso: los hosts que la usaban pasan a contraseña. */

@@ -54,8 +54,13 @@ pub struct SshKey {
     #[serde(default)]
     pub public_key: Option<String>,
     pub encrypted: bool,
+    /// Its passphrase is remembered in this computer's keychain.
     #[serde(default)]
     pub passphrase_saved: bool,
+    /// Its passphrase is stored with the key and synced like it: everyone who
+    /// has the key can use it without being asked.
+    #[serde(default)]
+    pub passphrase_shared: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

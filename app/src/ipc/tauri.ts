@@ -36,8 +36,9 @@ export const tauriBackend: Backend = {
   keyForgetPassphrase: (id) => invoke("key_forget_passphrase", { id }),
   keyAdd: (team_id, name, private_key, public_key) =>
     invoke("key_add", { team_id, name, private_key, public_key }),
-  keyGenerate: (team_id, name, algorithm, passphrase) =>
-    invoke("key_generate", { team_id, name, algorithm, passphrase }),
+  keyGenerate: (team_id, name, algorithm, passphrase, keep_passphrase) =>
+    invoke("key_generate", { team_id, name, algorithm, passphrase, keep_passphrase }),
+  keySetPassphrase: (id, passphrase) => invoke("key_set_passphrase", { id, passphrase }),
   keySetPublic: (id, public_key) => invoke("key_set_public", { id, public_key }),
   keyDelete: (id) => invoke("key_delete", { id }),
 

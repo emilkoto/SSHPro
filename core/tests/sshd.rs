@@ -562,6 +562,26 @@ async fn authenticates_with_a_key_saved_in_the_app() {
     .await;
     fx.manager.close(id);
 
+    // A passphrase kept with the key needs neither a prompt nor the keychain,
+    // which is what lets a teammate use the key.
+    fx.secrets.delete(Secret::KeyPassphrase(key.id)).unwrap();
+    fx.store.set_key_passphrase_saved(key.id, false).unwrap();
+    assert!(fx.store.set_key_passphrase(key.id, Some("wrong")).is_err());
+    fx.store
+        .set_key_passphrase(key.id, Some("correct horse"))
+        .unwrap();
+    let (id, mut rx) = fx.open();
+    until(&mut rx, |e| match e {
+        SessionEvent::SecretPrompt { .. } => panic!("asked for a passphrase kept with the key"),
+        SessionEvent::Status {
+            stage: Stage::Connected,
+            ..
+        } => Some(()),
+        _ => None,
+    })
+    .await;
+    fx.manager.close(id);
+
     // Deleting a key in use takes its material with it and leaves the host
     // on password authentication.
     fx.store.delete_key(key.id).unwrap();
@@ -821,7 +841,7 @@ async fn generated_keys_of_every_kind_authenticate() {
     ] {
         let key = fx
             .store
-            .generate_key(None, "generada", algorithm, passphrase)
+            .generate_key(None, "generada", algorithm, passphrase, false)
             .unwrap();
         assert_eq!(key.encrypted, passphrase.is_some());
         std::fs::write(&authorized, key.public_key.as_deref().unwrap()).unwrap();

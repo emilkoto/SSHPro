@@ -5,6 +5,8 @@ export const mock: Translation<typeof es> = {
   "mock.publicKeyInvalid": "The public key is not valid",
   "mock.publicKeyMismatch": "The public key does not match the private key",
   "mock.nameEmpty": "The name cannot be empty",
+  "mock.keyNoPassphrase": "That key has no passphrase",
+  "mock.keyWrongPassphrase": "The passphrase does not open that key",
   "mock.usernameEmpty": "The user cannot be empty",
   "mock.endpointRequired": "At least one endpoint is required",
   "mock.endpointAddressEmpty": "The endpoint address cannot be empty",
