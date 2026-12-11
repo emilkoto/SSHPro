@@ -4,7 +4,12 @@ import { useSyncExternalStore } from "react";
 
 export type CursorStyle = "block" | "bar" | "underline";
 
+export type AppTheme = "system" | "dark" | "light";
+export const APP_THEMES: AppTheme[] = ["system", "dark", "light"];
+
 export type Settings = {
+  /** Tema de la interfaz (el del terminal va aparte). */
+  appTheme: AppTheme;
   /** Id de un tema de `terminalThemes.ts`. */
   terminalTheme: string;
   /** Id de una fuente de `TERMINAL_FONTS`. */
@@ -56,6 +61,7 @@ export const fontStack = (id: string): string =>
   (TERMINAL_FONTS.find((f) => f.id === id) ?? TERMINAL_FONTS[0]).stack;
 
 export const DEFAULT_SETTINGS: Settings = {
+  appTheme: "dark",
   terminalTheme: "sshpro",
   terminalFont: "system",
   fontSize: 13,
@@ -87,6 +93,7 @@ function parse(raw: string | null): Settings {
   } catch {
     return out;
   }
+  if (APP_THEMES.includes(saved.appTheme as AppTheme)) out.appTheme = saved.appTheme as AppTheme;
   if (typeof saved.terminalTheme === "string") out.terminalTheme = saved.terminalTheme;
   if (typeof saved.terminalFont === "string") out.terminalFont = saved.terminalFont;
   if (typeof saved.fontSize === "number") {
@@ -137,5 +144,8 @@ function subscribe(fn: () => void): () => void {
   listeners.add(fn);
   return () => void listeners.delete(fn);
 }
+
+/** Avisa de cada cambio de ajustes, también de los que llegan de otra ventana. */
+export const onSettingsChange = subscribe;
 
 export const useSettings = (): Settings => useSyncExternalStore(subscribe, getSettings);

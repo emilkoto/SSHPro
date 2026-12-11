@@ -11,6 +11,7 @@ import {
   IconUser,
 } from "../icons";
 import {
+  APP_THEMES,
   DEFAULT_SETTINGS,
   FONT_SIZE,
   SCROLLBACK_CHOICES,
@@ -235,6 +236,21 @@ export function Settings({ section, onSection, onClose, keys, account, about, on
               <div className="settings__group">
                 <Row title={t("language.label")} hint={t("settings.language.hint")}>
                   <LanguageSetting />
+                </Row>
+                <Row title={t("settings.appTheme")} hint={t("settings.appTheme.hint")}>
+                  <div className="segmented" role="group" aria-label={t("settings.appTheme")}>
+                    {APP_THEMES.map((option) => (
+                      <button
+                        key={option}
+                        type="button"
+                        aria-pressed={settings.appTheme === option}
+                        className={settings.appTheme === option ? "is-active" : ""}
+                        onClick={() => updateSettings({ appTheme: option })}
+                      >
+                        {t(`settings.appTheme.${option}`)}
+                      </button>
+                    ))}
+                  </div>
                 </Row>
               </div>
               <div className="settings__group">

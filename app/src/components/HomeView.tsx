@@ -1,12 +1,28 @@
-import { useMemo, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import type { Category, Host, Id, Vault } from "../ipc";
-import { relativeTime } from "../account";
-import { categoryPath, sortHosts, type HostSort } from "../hostSort";
+import { hostMatches, sortHosts, type HostSort } from "../hostSort";
 import { t, useLanguage, type PlainKey } from "../i18n";
-import { IconChevron, IconFolder, IconHost, IconMore, IconPlug, IconPlus, IconSftp } from "../icons";
+import { copyText } from "../clipboard";
+import {
+  IconCheck,
+  IconChevron,
+  IconCopy,
+  IconFolder,
+  IconHost,
+  IconMore,
+  IconPlug,
+  IconPlus,
+} from "../icons";
 import { childCategories } from "../tree";
 import { ContextMenu, type MenuState } from "./ContextMenu";
-import { endpointText, hostMenuItems, type HostActions } from "./hostMenu";
+import {
+  connectMenuItems,
+  copyAddressMenuItems,
+  hostMenuItems,
+  sftpMenuItems,
+  type HostActions,
+} from "./hostMenu";
+import type { MenuItem } from "./ContextMenu";
 
 type Props = HostActions & {
   vault: Vault;
@@ -17,6 +33,11 @@ type Props = HostActions & {
   onNewHost?: (categoryId: Id | null) => void;
   sort: HostSort;
   onSortChange: (sort: HostSort) => void;
+  /** Nivel que se ve: null = raíz. Lo comparte con la barra lateral. */
+  categoryId: Id | null;
+  onCategory: (categoryId: Id | null) => void;
+  /** Búsqueda de la barra lateral: con texto se ven los hosts que casan, de cualquier categoría. */
+  query: string;
 };
 
 const SORT_OPTIONS: { value: HostSort; label: PlainKey; title: PlainKey }[] = [
@@ -29,9 +50,12 @@ export function HomeView(props: Props) {
   const { vault, hidden, onOpenHost, onNewHost, sort } = props;
   const language = useLanguage(); // el orden alfabético depende del idioma
   const [menu, setMenu] = useState<MenuState | null>(null);
-  // Nivel que se está viendo: null = raíz. En cada nivel van primero las categorías y debajo los
-  // hosts: en la raíz, TODOS los del team (de cualquier categoría); dentro de una categoría, los suyos.
-  const [openId, setOpenId] = useState<Id | null>(null);
+  // En cada nivel van primero las categorías y debajo los hosts: en la raíz, TODOS los del
+  // team (de cualquier categoría); dentro de una categoría, los suyos.
+  const openId = props.categoryId;
+  const setOpenId = props.onCategory;
+  const query = props.query.trim();
+  const searching = query.length > 0;
 
   const byId = useMemo(() => new Map(vault.categories.map((c) => [c.id, c])), [vault.categories]);
   // La categoría abierta puede desaparecer (se borra, se cambia de team): se vuelve a la raíz.
@@ -52,8 +76,8 @@ export function HomeView(props: Props) {
   }, [current, byId]);
 
   const categories = useMemo(
-    () => childCategories(vault.categories, currentId),
-    [vault.categories, currentId],
+    () => (searching ? [] : childCategories(vault.categories, currentId)),
+    [vault.categories, currentId, searching],
   );
 
   /** Hosts de cada categoría contando sus subcategorías. */
@@ -74,34 +98,42 @@ export function HomeView(props: Props) {
   const hosts = useMemo(
     () =>
       sortHosts(
-        currentId === null
-          ? vault.hosts
-          : vault.hosts.filter((h) => h.category_id === currentId),
+        searching
+          ? vault.hosts.filter((h) => hostMatches(h, query))
+          : currentId === null
+            ? vault.hosts
+            : vault.hosts.filter((h) => h.category_id === currentId),
         sort,
       ),
-    [vault.hosts, currentId, sort, language],
+    [vault.hosts, currentId, sort, language, searching, query],
   );
-  /** En la raíz se mezclan hosts de todas las categorías: cada uno dice de cuál es. */
-  const placeOf = useMemo(() => {
-    const out = new Map<Id, string>();
-    if (currentId !== null) return out;
-    for (const host of vault.hosts) {
-      const path = categoryPath(vault.categories, host.category_id);
-      if (path !== null) out.set(host.id, path);
-    }
-    return out;
-  }, [vault.hosts, vault.categories, currentId]);
   const empty = vault.hosts.length === 0 && vault.categories.length === 0;
+
+  /** Menú desplegado bajo el botón que se pulsó. */
+  const openBelow = (e: MouseEvent, items: MenuItem[]) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setMenu({ x: r.left, y: r.bottom + 4, items });
+  };
 
   const openMenu = (e: MouseEvent, host: Host, anchor: boolean) => {
     e.preventDefault();
     const items = hostMenuItems(host, props);
-    if (anchor) {
-      const r = e.currentTarget.getBoundingClientRect();
-      setMenu({ x: r.left, y: r.bottom + 4, items });
-    } else {
-      setMenu({ x: e.clientX, y: e.clientY, items });
-    }
+    if (anchor) openBelow(e, items);
+    else setMenu({ x: e.clientX, y: e.clientY, items });
+  };
+
+  // Host cuya dirección se acaba de copiar: su botón enseña la marca un momento.
+  const [copiedId, setCopiedId] = useState<Id | null>(null);
+  useEffect(() => {
+    if (copiedId === null) return;
+    const timer = window.setTimeout(() => setCopiedId(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copiedId]);
+
+  const copyAddress = (host: Host, address: string) => {
+    void copyText(address).then((ok) => {
+      if (ok) setCopiedId(host.id);
+    });
   };
 
   return (
@@ -203,11 +235,13 @@ export function HomeView(props: Props) {
 
           {categories.length > 0 && hosts.length > 0 && <h2 className="home__section">{t("common.hosts")}</h2>}
           {categories.length === 0 && hosts.length === 0 && (
-            <p className="home__level-empty">{t("home.levelEmpty")}</p>
+            <p className="home__level-empty">{searching ? t("sidebar.noMatch") : t("home.levelEmpty")}</p>
           )}
           <div className="cards">
           {hosts.map((host) => {
-            const place = placeOf.get(host.id);
+            // Con varios endpoints, copiar despliega de cuál; con uno, copia ya.
+            const several = host.endpoints.length > 1;
+            const copied = copiedId === host.id;
             return (
             <article
               key={host.id}
@@ -221,23 +255,23 @@ export function HomeView(props: Props) {
                 </span>
                 <div className="card__title">
                   <h2>{host.name}</h2>
-                  <span className="muted">
-                    {host.last_connected !== null
-                      ? `${host.username} · ${relativeTime(host.last_connected)}`
-                      : host.username}
-                  </span>
-                  {place !== undefined && (
-                    <button
-                      className="card__place"
-                      title={t("home.openCategory", { path: place })}
-                      onClick={() => setOpenId(host.category_id)}
-                      onDoubleClick={(e) => e.stopPropagation()}
-                    >
-                      <IconFolder size={12} />
-                      <span>{place}</span>
-                    </button>
-                  )}
                 </div>
+                {host.endpoints.length > 0 && (
+                  <button
+                    className={`icon-btn${copied ? " is-on" : ""}`}
+                    aria-label={t("home.copyAddressOf", { name: host.name })}
+                    title={copied ? t("copy.copied") : t("home.copyAddress")}
+                    aria-haspopup={several ? "menu" : undefined}
+                    onClick={(e) =>
+                      several
+                        ? openBelow(e, copyAddressMenuItems(host, (address) => copyAddress(host, address)))
+                        : copyAddress(host, host.endpoints[0].address)
+                    }
+                    onDoubleClick={(e) => e.stopPropagation()}
+                  >
+                    {copied ? <IconCheck /> : <IconCopy />}
+                  </button>
+                )}
                 <button
                   className="icon-btn"
                   aria-label={t("sidebar.actionsOf", { name: host.name })}
@@ -248,45 +282,24 @@ export function HomeView(props: Props) {
                   <IconMore />
                 </button>
               </header>
-              <ul className="card__endpoints">
-                {host.endpoints.map((e, i) => (
-                  <li key={e.id}>
-                    <button
-                      className="endpoint-chip"
-                      title={t("home.connectVia", { endpoint: endpointText(e) })}
-                      onClick={() => onOpenHost(host, e.id)}
-                      onDoubleClick={(ev) => ev.stopPropagation()}
-                    >
-                      <span className="endpoint-chip__prio">{i + 1}</span>
-                      <span className="endpoint-chip__text">{endpointText(e)}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {host.tags.length > 0 && (
-                <div className="card__tags">
-                  {host.tags.map((tag) => (
-                    <span key={tag} className="tag">
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-              )}
               <footer className="card__foot">
+                {/* Un solo botón: despliega primero el terminal (SSH) y debajo el SFTP. */}
                 <button
                   className="btn btn--sm"
-                  onClick={() => onOpenHost(host, null)}
+                  aria-haspopup="menu"
+                  onClick={(e) =>
+                    openBelow(e, [
+                      ...connectMenuItems(host, props),
+                      { kind: "separator" },
+                      ...sftpMenuItems(host, props),
+                    ])
+                  }
                   onDoubleClick={(e) => e.stopPropagation()}
                 >
                   <IconPlug /> {t("menu.connect")}
-                </button>
-                <button
-                  className="btn btn--sm"
-                  title={t("home.openSftpTitle")}
-                  onClick={() => props.onOpenSftp(host, null)}
-                  onDoubleClick={(e) => e.stopPropagation()}
-                >
-                  <IconSftp /> {t("menu.openSftp")}
+                  <span className="card__caret">
+                    <IconChevron size={12} />
+                  </span>
                 </button>
               </footer>
             </article>

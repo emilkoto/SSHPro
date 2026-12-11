@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
-import type { AccountState, Category, Host, Id, SyncStatus, Team, Vault } from "../ipc";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import type { AccountState, Category, Id, SyncStatus, Team, Vault } from "../ipc";
 import {
   IconChevron,
   IconClose,
   IconEdit,
   IconFolder,
   IconFolderPlus,
-  IconHost,
+  IconGrid,
   IconKey,
   IconMore,
   IconPlus,
@@ -18,18 +18,15 @@ import {
   IconTrash,
   IconUser,
 } from "../icons";
-import { hostMatches } from "../hostSort";
 import { SHORTCUT_LABEL } from "../shortcuts";
-import { getLanguage, t } from "../i18n";
-import { startPointerDrag } from "../pointerDrag";
+import { t } from "../i18n";
 import { childCategories } from "../tree";
 import type { ManualCheck } from "../updater";
 import { ContextMenu, type MenuItem, type MenuState } from "./ContextMenu";
-import { connectMenuItems, hostMenuItems, type HostActions } from "./hostMenu";
 import { SyncIndicator } from "./SyncIndicator";
 import { TeamSwitcher } from "./TeamSwitcher";
 
-type Props = HostActions & {
+type Props = {
   /** Solo el contenido del team seleccionado; `teams` va completo. */
   vault: Vault;
   /** null solo si el núcleo no devuelve teams. */
@@ -67,22 +64,17 @@ type Props = HostActions & {
   /** El panel completo está desplegado sobre el contenido (solo con la tira de iconos). */
   overlay: boolean;
   onOverlay: (open: boolean) => void;
-  /** Arrastrar un host a otra categoría (null = sin categoría). undefined = no se puede mover. */
-  onMoveHost?: (host: Host, categoryId: Id | null) => void;
+  /** Categoría que enseña la vista «Hosts»; null = todos. */
+  categoryId: Id | null;
+  onSelectCategory: (categoryId: Id | null) => void;
+  /** Búsqueda: filtra las tarjetas de la vista «Hosts». */
+  query: string;
+  onQuery: (query: string) => void;
 };
 
-const UNCATEGORIZED = "__sin_categoria__";
-/** Valor de `data-host-drop` para «sin categoría». */
-const ROOT_DROP = "";
-/** Tiempo sobre una categoría plegada hasta que se despliega sola. */
-const EXPAND_MS = 650;
-
-/** Arrastre en curso. `target`: id de categoría, ROOT_DROP, o null si ahí no se puede soltar. */
-type Drag = { host: Host; x: number; y: number; target: string | null };
-
-export function Sidebar(raw: Props) {
-  const { narrow, onCollapsed, overlay, onOverlay } = raw;
-  const compact = narrow || raw.collapsed;
+export function Sidebar(props: Props) {
+  const { narrow, onCollapsed, overlay, onOverlay } = props;
+  const compact = narrow || props.collapsed;
   const open = compact && overlay;
   const setOpen = onOverlay;
   const searchRef = useRef<HTMLInputElement>(null);
@@ -99,73 +91,38 @@ export function Sidebar(raw: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [open, setOpen]);
 
-  // Abrir una sesión desde el panel desplegado lo recoge: lo que importa pasa a ser la pestaña.
-  const props = useMemo<Props>(() => {
-    if (!compact) return raw;
-    const { onOpenHostInSplit } = raw;
-    return {
-      ...raw,
-      onOpenHost: (host, endpointId) => {
-        setOpen(false);
-        raw.onOpenHost(host, endpointId);
-      },
-      onOpenSftp: (host, endpointId) => {
-        setOpen(false);
-        raw.onOpenSftp(host, endpointId);
-      },
-      onOpenHostInSplit: onOpenHostInSplit
-        ? (host) => {
-            setOpen(false);
-            onOpenHostInSplit(host);
-          }
-        : undefined,
-    };
-  }, [raw, compact, setOpen]);
-
   const { vault, team, readonly, account, sync } = props;
-  const { onOpenHost, onNewHost, onNewCategory, onEditCategory, onDeleteCategory } = props;
-  const [query, setQuery] = useState("");
+  const { onNewHost, onNewCategory, onEditCategory, onDeleteCategory, query } = props;
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [selected, setSelected] = useState<Id | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [drag, setDrag] = useState<Drag | null>(null);
-  const treeRef = useRef<HTMLElement>(null);
-  const collapsedRef = useRef(collapsed);
-  collapsedRef.current = collapsed;
-  const onMoveHost = readonly ? undefined : props.onMoveHost;
 
-  const q = query.trim().toLowerCase();
-  const searching = q.length > 0;
+  // La categoría elegida puede haber desaparecido (se borró, se cambió de team).
+  const activeId =
+    props.categoryId !== null && vault.categories.some((c) => c.id === props.categoryId)
+      ? props.categoryId
+      : null;
 
-  const { hostsByCategory, visibleCategories, total } = useMemo(() => {
-    const categoryIds = new Set(vault.categories.map((c) => c.id));
-    const map = new Map<string, Host[]>();
-    let count = 0;
+  /** Hosts de cada categoría contando sus subcategorías. */
+  const hostCount = useMemo(() => {
+    const byId = new Map(vault.categories.map((c) => [c.id, c]));
+    const count = new Map<Id, number>();
     for (const host of vault.hosts) {
-      if (searching && !hostMatches(host, q)) continue;
-      count++;
-      const key =
-        host.category_id !== null && categoryIds.has(host.category_id)
-          ? host.category_id
-          : UNCATEGORIZED;
-      const list = map.get(key);
-      if (list) list.push(host);
-      else map.set(key, [host]);
-    }
-    for (const list of map.values()) list.sort((a, b) => a.name.localeCompare(b.name, getLanguage()));
-
-    // Al buscar solo se muestran las categorías con algún resultado en su subárbol.
-    const visible = new Set<Id>();
-    const parentOf = new Map(vault.categories.map((c) => [c.id, c.parent_id]));
-    for (const key of map.keys()) {
-      let cur: Id | null | undefined = key === UNCATEGORIZED ? null : key;
-      while (cur && !visible.has(cur)) {
-        visible.add(cur);
-        cur = parentOf.get(cur);
+      const seen = new Set<Id>();
+      let cur = host.category_id !== null ? byId.get(host.category_id) : undefined;
+      while (cur && !seen.has(cur.id)) {
+        seen.add(cur.id);
+        count.set(cur.id, (count.get(cur.id) ?? 0) + 1);
+        cur = cur.parent_id !== null ? byId.get(cur.parent_id) : undefined;
       }
     }
-    return { hostsByCategory: map, visibleCategories: visible, total: count };
-  }, [vault, q, searching]);
+    return count;
+  }, [vault.hosts, vault.categories]);
+
+  // Elegir una categoría enseña sus hosts en la vista «Hosts» y recoge el panel desplegado.
+  const select = (categoryId: Id | null) => {
+    if (compact) setOpen(false);
+    props.onSelectCategory(categoryId);
+  };
 
   const toggle = (key: string) =>
     setCollapsed((prev) => {
@@ -186,70 +143,6 @@ export function Sidebar(raw: Props) {
     }
   };
 
-  // Arrastrar un host a una categoría (con eventos de puntero: ver pointerDrag.ts).
-  const startDrag = (e: PointerEvent, host: Host) => {
-    if (!onMoveHost || e.button !== 0 || !e.isPrimary) return;
-    if ((e.target as HTMLElement).closest("button")) return;
-    const categoryIds = new Set(vault.categories.map((c) => c.id));
-    const current =
-      host.category_id !== null && categoryIds.has(host.category_id)
-        ? host.category_id
-        : ROOT_DROP;
-    let hoverKey: string | null = null;
-    let expandTimer: number | undefined;
-
-    const targetAt = (x: number, y: number): string | null => {
-      const tree = treeRef.current;
-      const zone = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-host-drop]");
-      if (!tree || !zone || !tree.contains(zone)) return null;
-      const key = zone.dataset.hostDrop ?? ROOT_DROP;
-      if (key === current) return null; // ya está ahí
-      // Solo categorías del mismo team que el host.
-      if (key !== ROOT_DROP) {
-        const category = vault.categories.find((c) => c.id === key);
-        if (!category || category.team_id !== host.team_id) return null;
-      }
-      return key;
-    };
-
-    startPointerDrag(e, {
-      bodyClass: "is-dragging-host",
-      onStart: () => setMenu(null),
-      onMove: (ev) => {
-        const tree = treeRef.current;
-        if (tree) {
-          // Desplazamiento automático cerca de los bordes del árbol.
-          const r = tree.getBoundingClientRect();
-          if (ev.clientX >= r.left && ev.clientX <= r.right) {
-            if (ev.clientY < r.top + 28) tree.scrollTop -= 14;
-            else if (ev.clientY > r.bottom - 28) tree.scrollTop += 14;
-          }
-        }
-        const target = targetAt(ev.clientX, ev.clientY);
-        if (target !== hoverKey) {
-          hoverKey = target;
-          window.clearTimeout(expandTimer);
-          if (target && collapsedRef.current.has(target)) {
-            expandTimer = window.setTimeout(() => {
-              setCollapsed((prev) => {
-                const next = new Set(prev);
-                next.delete(target);
-                return next;
-              });
-            }, EXPAND_MS);
-          }
-        }
-        setDrag({ host, x: ev.clientX, y: ev.clientY, target });
-      },
-      onEnd: (ev) => {
-        window.clearTimeout(expandTimer);
-        setDrag(null);
-        const target = ev ? targetAt(ev.clientX, ev.clientY) : null;
-        if (target !== null) onMoveHost(host, target === ROOT_DROP ? null : target);
-      },
-    });
-  };
-
   const categoryItems = (c: Category): MenuItem[] => [
     { label: t("sidebar.newHostHere"), icon: <IconPlus />, onSelect: () => onNewHost(c.id) },
     { label: t("sidebar.newSubcategory"), icon: <IconFolderPlus />, onSelect: () => onNewCategory(c.id) },
@@ -258,86 +151,41 @@ export function Sidebar(raw: Props) {
     { label: t("common.deleteEllipsis"), icon: <IconTrash />, danger: true, onSelect: () => onDeleteCategory(c) },
   ];
 
-  const renderHost = (host: Host, depth: number) => {
-    const first = host.endpoints[0];
-    return (
-      <li key={host.id}>
-        <div
-          className={`row row--host${selected === host.id ? " is-selected" : ""}${
-            drag?.host.id === host.id ? " is-dragging" : ""
-          }`}
-          style={{ paddingLeft: 10 + depth * 14 }}
-          tabIndex={0}
-          role="button"
-          aria-label={t("sidebar.hostAria", { name: host.name })}
-          title={
-            onMoveHost ? t("sidebar.hostTitleDrag") : t("sidebar.hostTitle")
-          }
-          onPointerDown={(e) => startDrag(e, host)}
-          onClick={() => setSelected(host.id)}
-          onFocus={() => setSelected(host.id)}
-          onDoubleClick={() => onOpenHost(host, null)}
-          onKeyDown={(e) => {
-            if (e.target !== e.currentTarget) return;
-            if (e.key === "Enter") onOpenHost(host, null);
-          }}
-          onContextMenu={(e) => openMenu(e, hostMenuItems(host, props))}
-        >
-          <span className="row__icon row__icon--host">
-            <IconHost />
-          </span>
-          <span className="row__text">
-            <span className="row__name">{host.name}</span>
-            <span className="row__sub">
-              {host.username}@{first ? first.address : "—"}
-            </span>
-          </span>
-          {host.endpoints.length > 1 && (
-            <button
-              className="chip-btn"
-              title={t("sidebar.chooseEndpoint")}
-              aria-label={t("sidebar.chooseEndpointOf", { name: host.name, total: host.endpoints.length })}
-              onClick={(e) => openMenu(e, connectMenuItems(host, props), true)}
-              onDoubleClick={(e) => e.stopPropagation()}
-            >
-              {host.endpoints.length}
-            </button>
-          )}
-          <button
-            className="icon-btn row__more"
-            title={t("common.actions")}
-            aria-label={t("sidebar.actionsOf", { name: host.name })}
-            onClick={(e) => openMenu(e, hostMenuItems(host, props), true)}
-            onDoubleClick={(e) => e.stopPropagation()}
-          >
-            <IconMore />
-          </button>
-        </div>
-      </li>
-    );
-  };
-
   const renderCategory = (c: Category, depth: number) => {
-    if (searching && !visibleCategories.has(c.id)) return null;
-    const open = searching || !collapsed.has(c.id);
-    const hosts = hostsByCategory.get(c.id) ?? [];
     const children = childCategories(vault.categories, c.id);
+    const open = !collapsed.has(c.id);
     return (
-      <li key={c.id} data-host-drop={c.id}>
+      <li key={c.id}>
         <div
-          className={`row row--category${drag?.target === c.id ? " is-drop" : ""}`}
-          style={{ paddingLeft: 6 + depth * 14 }}
+          className={`row row--category${activeId === c.id ? " is-selected" : ""}`}
+          style={{ paddingLeft: 4 + depth * 14 }}
           onContextMenu={readonly ? undefined : (e) => openMenu(e, categoryItems(c))}
         >
-          <button className="row__toggle" aria-expanded={open} onClick={() => toggle(c.id)}>
-            <span className={`chevron${open ? " is-open" : ""}`}>
-              <IconChevron size={14} />
-            </span>
+          {children.length > 0 ? (
+            <button
+              className="row__chevron"
+              aria-expanded={open}
+              aria-label={t(open ? "sidebar.collapse" : "sidebar.expand", { name: c.name })}
+              onClick={() => toggle(c.id)}
+            >
+              <span className={`chevron${open ? " is-open" : ""}`}>
+                <IconChevron size={14} />
+              </span>
+            </button>
+          ) : (
+            <span className="row__chevron" aria-hidden="true" />
+          )}
+          <button
+            className="row__toggle"
+            aria-current={activeId === c.id ? "page" : undefined}
+            onClick={() => select(c.id)}
+          >
             <span className="row__icon">
               <IconFolder />
             </span>
             <span className="row__name">{c.name}</span>
           </button>
+          <span className="row__count">{hostCount.get(c.id) ?? 0}</span>
           {!readonly && (
             <button
               className="icon-btn row__more"
@@ -349,23 +197,12 @@ export function Sidebar(raw: Props) {
             </button>
           )}
         </div>
-        {open && (
-          <ul className="tree">
-            {children.map((child) => renderCategory(child, depth + 1))}
-            {hosts.map((h) => renderHost(h, depth + 1))}
-            {children.length === 0 && hosts.length === 0 && (
-              <li className="tree__empty" style={{ paddingLeft: 30 + depth * 14 }}>
-                {t("sidebar.emptyCategory")}
-              </li>
-            )}
-          </ul>
+        {open && children.length > 0 && (
+          <ul className="tree">{children.map((child) => renderCategory(child, depth + 1))}</ul>
         )}
       </li>
     );
   };
-
-  const loose = hostsByCategory.get(UNCATEGORIZED) ?? [];
-  const looseOpen = searching || !collapsed.has(UNCATEGORIZED);
 
   const hidden = compact && !open;
   // En ventana estrecha el panel solo cabe por encima; en ancha, vuelve a su sitio.
@@ -473,13 +310,15 @@ export function Sidebar(raw: Props) {
             aria-label={t("sidebar.search")}
             ref={searchRef}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => props.onQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Escape") setQuery("");
+              if (e.key === "Escape") props.onQuery("");
+              // Los resultados salen en la vista «Hosts», bajo el panel desplegado.
+              else if (e.key === "Enter" && compact) setOpen(false);
             }}
           />
           {query && (
-            <button className="icon-btn" aria-label={t("sidebar.clearSearch")} onClick={() => setQuery("")}>
+            <button className="icon-btn" aria-label={t("sidebar.clearSearch")} onClick={() => props.onQuery("")}>
               <IconClose size={14} />
             </button>
           )}
@@ -498,44 +337,26 @@ export function Sidebar(raw: Props) {
         )}
       </div>
 
-      <nav
-        ref={treeRef}
-        className={`sidebar__tree${drag?.target === ROOT_DROP ? " is-drop" : ""}`}
-        aria-label={t("common.hosts")}
-        data-host-drop={ROOT_DROP}
-      >
+      <nav className="sidebar__tree" aria-label={t("home.categories")}>
         <ul className="tree">
-          {childCategories(vault.categories, null).map((c) => renderCategory(c, 0))}
-          {(loose.length > 0 || (drag !== null && total > 0)) && (
-            <li data-host-drop={ROOT_DROP}>
-              <div
-                className={`row row--category${drag?.target === ROOT_DROP ? " is-drop" : ""}`}
-                style={{ paddingLeft: 6 }}
+          <li>
+            <div className={`row row--category${activeId === null ? " is-selected" : ""}`} style={{ paddingLeft: 4 }}>
+              <span className="row__chevron" aria-hidden="true" />
+              <button
+                className="row__toggle"
+                aria-current={activeId === null ? "page" : undefined}
+                onClick={() => select(null)}
               >
-                <button
-                  className="row__toggle"
-                  aria-expanded={looseOpen}
-                  onClick={() => toggle(UNCATEGORIZED)}
-                >
-                  <span className={`chevron${looseOpen ? " is-open" : ""}`}>
-                    <IconChevron size={14} />
-                  </span>
-                  <span className="row__name row__name--muted">{t("common.noCategory")}</span>
-                </button>
-              </div>
-              {looseOpen && <ul className="tree">{loose.map((h) => renderHost(h, 1))}</ul>}
-            </li>
-          )}
+                <span className="row__icon">
+                  <IconGrid />
+                </span>
+                <span className="row__name">{t("tabs.allHosts")}</span>
+              </button>
+              <span className="row__count">{vault.hosts.length}</span>
+            </div>
+          </li>
+          {childCategories(vault.categories, null).map((c) => renderCategory(c, 0))}
         </ul>
-        {total === 0 && (
-          <p className="sidebar__empty">
-            {searching
-              ? t("sidebar.noMatch")
-              : vault.teams.length > 1
-                ? t("sidebar.teamNoHosts")
-                : t("sidebar.noHosts")}
-          </p>
-        )}
       </nav>
 
       <button className="sidebar__keys" onClick={props.onOpenKeys}>
@@ -607,16 +428,6 @@ export function Sidebar(raw: Props) {
       <div className="sidebar__footer">{props.footer}</div>
 
       {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
-      {drag && (
-        <div
-          className={`drag-ghost${drag.target !== null ? " is-ok" : ""}`}
-          style={{ left: drag.x + 12, top: drag.y + 10 }}
-          aria-hidden="true"
-        >
-          <IconHost size={14} />
-          <span>{drag.host.name}</span>
-        </div>
-      )}
     </aside>
     </>
   );

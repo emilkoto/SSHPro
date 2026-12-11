@@ -44,6 +44,7 @@ import {
   addPane,
   cycleTab,
   emptyWorkspace,
+  firstGroupId,
   focusGroup,
   focusedPane,
   groupOf,
@@ -138,6 +139,10 @@ export function App() {
   const [sync, setSync] = useState<SyncStatus | null>(null);
   const [teamId, setTeamId] = useState<Id | null>(() => localStorage.getItem(TEAM_KEY));
   const [sort, setSort] = useState<HostSort>(loadHostSort);
+  // Lo que enseña la vista «Hosts»: lo eligen la barra lateral (categoría, búsqueda) y la propia vista.
+  const [homeCategory, setHomeCategory] = useState<Id | null>(null);
+  const [hostQuery, setHostQuery] = useState("");
+  const showHome = () => setWs((prev) => activate(prev, firstGroupId(prev), null));
   const updater = useUpdater();
   const narrow = useMediaQuery(COMPACT_QUERY);
   const narrowRef = useRef(narrow);
@@ -602,12 +607,6 @@ export function App() {
     );
   };
 
-  const moveHost = (host: Host, categoryId: Id | null) => {
-    backend.hostSetCategory(host.id, categoryId).then(upsertHost, (e) =>
-      setNotice(errorMessage(e)),
-    );
-  };
-
   const askDeleteHost = (host: Host) =>
     setDialog({
       kind: "confirm",
@@ -726,7 +725,21 @@ export function App() {
         updateVersion={updater.info?.version ?? null}
         updateCheck={updater.manual}
         onCheckUpdate={updater.check}
-        {...hostActions}
+        categoryId={homeCategory}
+        onSelectCategory={(id) => {
+          setHomeCategory(id);
+          setHostQuery("");
+          showHome();
+        }}
+        query={hostQuery}
+        onQuery={(q) => {
+          setHostQuery(q);
+          // Se busca en todo el team, no solo en la categoría abierta.
+          if (q.trim()) {
+            setHomeCategory(null);
+            showHome();
+          }
+        }}
         onNewHost={newHost}
         onNewCategory={(parentId) => setDialog({ kind: "category", category: null, parentId })}
         onEditCategory={(category) =>
@@ -735,7 +748,6 @@ export function App() {
         onDeleteCategory={askDeleteCategory}
         keyCount={view.keys.length}
         onOpenKeys={() => openSettings("keys")}
-        onMoveHost={moveHost}
       />
 
       <main className="main">
@@ -758,6 +770,9 @@ export function App() {
               onNewHost={readonly ? undefined : newHost}
               sort={sort}
               onSortChange={changeSort}
+              categoryId={homeCategory}
+              onCategory={setHomeCategory}
+              query={hostQuery}
             />
           }
           dropTarget={dropTarget}

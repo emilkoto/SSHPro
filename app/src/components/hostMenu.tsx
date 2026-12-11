@@ -50,6 +50,36 @@ export function connectMenuItems(host: Host, a: HostActions): MenuItem[] {
   return items;
 }
 
+/** Como `connectMenuItems`, para el explorador de archivos. */
+export function sftpMenuItems(host: Host, a: HostActions): MenuItem[] {
+  const items: MenuItem[] = [
+    {
+      label: host.endpoints.length > 1 ? t("menu.sftpAuto") : t("menu.openSftp"),
+      icon: <IconSftp />,
+      onSelect: () => a.onOpenSftp(host, null),
+    },
+  ];
+  if (host.endpoints.length > 1) {
+    items.push({ kind: "heading", label: t("menu.sftpVia") });
+    for (const e of host.endpoints) {
+      items.push({ label: endpointText(e), onSelect: () => a.onOpenSftp(host, e.id) });
+    }
+  }
+  return items;
+}
+
+/** Una entrada por endpoint; cada una copia su dirección (sin puerto). */
+export function copyAddressMenuItems(host: Host, onCopy: (address: string) => void): MenuItem[] {
+  return [
+    { kind: "heading", label: t("menu.copyAddress") },
+    ...host.endpoints.map((e) => ({
+      label: endpointText(e),
+      icon: <IconCopy />,
+      onSelect: () => onCopy(e.address),
+    })),
+  ];
+}
+
 export function hostMenuItems(host: Host, a: HostActions): MenuItem[] {
   const split = a.onOpenHostInSplit;
   const edit = a.onEditHost;

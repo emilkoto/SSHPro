@@ -33,6 +33,11 @@ export const workspace = {
   "settings.account": "Cuenta",
 
   "settings.language.hint": "Idioma de la interfaz y de los mensajes de la app.",
+  "settings.appTheme": "Tema de la app",
+  "settings.appTheme.hint": "Colores de la interfaz. El terminal tiene su propio tema.",
+  "settings.appTheme.system": "Sistema",
+  "settings.appTheme.dark": "Oscuro",
+  "settings.appTheme.light": "Claro",
   "settings.confirmClose": "Confirmar al cerrar una pestaña conectada",
   "settings.confirmClose.hint": "Evita cortar una sesión por un atajo pulsado sin querer.",
   "settings.sidebar": "Barra lateral recogida",

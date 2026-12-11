@@ -44,7 +44,7 @@ type Props = {
 const WRAP_KEY = "sshpro.editor.wrap";
 const MOD = isMac ? "⌘" : "Ctrl+";
 
-// Tema oscuro con las variables de la app (styles.css).
+// Tema con las variables de la app (styles.css): sigue al tema claro u oscuro.
 const theme = EditorView.theme(
   {
     "&": { height: "100%", backgroundColor: "var(--bg-sunken)", color: "var(--text)", fontSize: "13px" },
@@ -53,7 +53,7 @@ const theme = EditorView.theme(
     ".cm-content": { caretColor: "var(--accent)", padding: "8px 0" },
     ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--accent)", borderLeftWidth: "2px" },
     "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
-      { backgroundColor: "#2f5d52" },
+      { backgroundColor: "var(--selection)" },
     ".cm-gutters": {
       backgroundColor: "var(--bg-sunken)",
       color: "var(--faint)",
@@ -61,7 +61,7 @@ const theme = EditorView.theme(
       borderRight: "1px solid var(--border)",
     },
     ".cm-lineNumbers .cm-gutterElement": { padding: "0 8px 0 12px", minWidth: "36px" },
-    ".cm-activeLine": { backgroundColor: "rgba(255, 255, 255, 0.035)" },
+    ".cm-activeLine": { backgroundColor: "var(--line-active)" },
     ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--text)" },
     ".cm-foldGutter .cm-gutterElement": { color: "var(--faint)", cursor: "pointer" },
     ".cm-foldPlaceholder": {
@@ -110,20 +110,20 @@ const theme = EditorView.theme(
   { dark: true },
 );
 
-// Mismos tonos que el tema del terminal.
+// Tonos del resaltado: variables --syn-* de styles.css.
 const highlight = HighlightStyle.define([
-  { tag: [tags.comment, tags.meta], color: "#6b7385", fontStyle: "italic" },
-  { tag: [tags.keyword, tags.modifier, tags.operatorKeyword, tags.controlKeyword], color: "#c58af0" },
-  { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "#6fd49b" },
-  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "#e6c170" },
-  { tag: [tags.propertyName, tags.attributeName], color: "#6ea8f2" },
-  { tag: [tags.definition(tags.variableName), tags.function(tags.variableName), tags.function(tags.propertyName)], color: "#93c0ff" },
-  { tag: [tags.typeName, tags.className, tags.namespace, tags.tagName], color: "#5fcfd6" },
-  { tag: [tags.variableName, tags.labelName], color: "#dfe3ea" },
-  { tag: [tags.operator, tags.punctuation, tags.separator, tags.bracket], color: "#9aa1b2" },
-  { tag: [tags.heading, tags.strong], color: "#e6e8ee", fontWeight: "600" },
+  { tag: [tags.comment, tags.meta], color: "var(--syn-comment)", fontStyle: "italic" },
+  { tag: [tags.keyword, tags.modifier, tags.operatorKeyword, tags.controlKeyword], color: "var(--syn-keyword)" },
+  { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "var(--syn-string)" },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "var(--syn-number)" },
+  { tag: [tags.propertyName, tags.attributeName], color: "var(--syn-property)" },
+  { tag: [tags.definition(tags.variableName), tags.function(tags.variableName), tags.function(tags.propertyName)], color: "var(--syn-function)" },
+  { tag: [tags.typeName, tags.className, tags.namespace, tags.tagName], color: "var(--syn-type)" },
+  { tag: [tags.variableName, tags.labelName], color: "var(--syn-variable)" },
+  { tag: [tags.operator, tags.punctuation, tags.separator, tags.bracket], color: "var(--syn-punctuation)" },
+  { tag: [tags.heading, tags.strong], color: "var(--syn-heading)", fontWeight: "600" },
   { tag: tags.emphasis, fontStyle: "italic" },
-  { tag: [tags.link, tags.url], color: "#6ea8f2", textDecoration: "underline" },
+  { tag: [tags.link, tags.url], color: "var(--syn-property)", textDecoration: "underline" },
   { tag: tags.invalid, color: "#ff6b70" },
 ]);
 

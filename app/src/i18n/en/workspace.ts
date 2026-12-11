@@ -33,6 +33,11 @@ export const workspace: Translation<typeof es> = {
   "settings.account": "Account",
 
   "settings.language.hint": "Language of the interface and of the app's messages.",
+  "settings.appTheme": "App theme",
+  "settings.appTheme.hint": "Colors of the interface. The terminal has its own theme.",
+  "settings.appTheme.system": "System",
+  "settings.appTheme.dark": "Dark",
+  "settings.appTheme.light": "Light",
   "settings.confirmClose": "Confirm before closing a connected tab",
   "settings.confirmClose.hint": "Keeps a stray shortcut from ending a session.",
   "settings.sidebar": "Collapsed sidebar",

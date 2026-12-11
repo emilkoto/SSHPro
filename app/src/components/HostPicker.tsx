@@ -82,7 +82,6 @@ export function HostPicker({ vault, sort, onPick, onClose }: Props) {
       ) : (
         <ul ref={listRef} id="host-picker-list" className="picker__list" role="listbox" aria-label={t("common.hosts")}>
           {hosts.map((host, i) => {
-            const first = host.endpoints[0];
             return (
               <li
                 key={host.id}
@@ -100,9 +99,6 @@ export function HostPicker({ vault, sort, onPick, onClose }: Props) {
                 </span>
                 <span className="picker__text">
                   <span className="picker__name">{host.name}</span>
-                  <span className="row__sub">
-                    {host.username}@{first ? first.address : "—"}
-                  </span>
                 </span>
                 <span className="picker__place muted">{hostPlace(vault, host)}</span>
               </li>

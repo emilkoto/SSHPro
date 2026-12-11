@@ -2,7 +2,11 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { backend } from "./ipc";
 import { isMobile } from "./platform";
+import { initTheme } from "./theme";
 import "./styles.css";
+
+// El teléfono tiene sus propios estilos, solo oscuros.
+if (!isMobile) initTheme();
 
 const root = createRoot(document.getElementById("root")!);
 

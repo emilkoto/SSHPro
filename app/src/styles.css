@@ -10,7 +10,9 @@
   --text: #e8eaf0;
   --muted: #9ba3b4;
   --faint: #687083;
+  --text-strong: #fff;
   --accent: #4fd1a5;
+  --accent-hover: #66dcb4;
   --accent-ink: #08261c;
   --accent-soft: rgba(79, 209, 165, 0.14);
   --danger: #ff6b70;
@@ -19,6 +21,21 @@
   --warn-soft: rgba(242, 184, 92, 0.13);
   --radius: 8px;
   --shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+  /* Velo sobre un panel que espera (terminal conectando, origen de un arrastre). */
+  --veil: rgba(16, 18, 23, 0.72);
+  /* Editor de archivos: selección, línea activa y resaltado de sintaxis. */
+  --selection: #2f5d52;
+  --line-active: rgba(255, 255, 255, 0.035);
+  --syn-comment: #6b7385;
+  --syn-keyword: #c58af0;
+  --syn-string: #6fd49b;
+  --syn-number: #e6c170;
+  --syn-property: #6ea8f2;
+  --syn-function: #93c0ff;
+  --syn-type: #5fcfd6;
+  --syn-variable: #dfe3ea;
+  --syn-punctuation: #9aa1b2;
+  --syn-heading: #e6e8ee;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 13px;
@@ -27,6 +44,44 @@
   color: var(--text);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+/* Tema claro (Ajustes → General). `data-theme` lo pone theme.ts. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f5f8;
+  --bg-sunken: #eceef2;
+  --panel: #ffffff;
+  --raised: #eef0f4;
+  --hover: #e2e5ec;
+  --border: #dde1e8;
+  --border-strong: #c3c9d4;
+  --text: #1c2029;
+  --text-strong: #0c0e13;
+  --muted: #586172;
+  --faint: #8790a1;
+  --accent: #0f8f68;
+  --accent-hover: #0c7a59;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(15, 143, 104, 0.12);
+  --danger: #d0353b;
+  --danger-soft: rgba(208, 53, 59, 0.1);
+  --warn: #a96a00;
+  --warn-soft: rgba(169, 106, 0, 0.12);
+  --shadow: 0 16px 48px rgba(24, 30, 42, 0.18);
+  --veil: rgba(244, 245, 248, 0.78);
+  --selection: #bfe6d8;
+  --line-active: rgba(0, 0, 0, 0.04);
+  --syn-comment: #7b8494;
+  --syn-keyword: #8b3fc7;
+  --syn-string: #1a7f4e;
+  --syn-number: #9a6400;
+  --syn-property: #1f62c4;
+  --syn-function: #2b55b8;
+  --syn-type: #0b7f88;
+  --syn-variable: #1c2029;
+  --syn-punctuation: #5f6878;
+  --syn-heading: #0c0e13;
 }
 
 * {
@@ -134,7 +189,7 @@ textarea {
 }
 
 .btn--primary:hover:not(:disabled) {
-  background: #66dcb4;
+  background: var(--accent-hover);
 }
 
 .btn--primary:focus-visible {
@@ -343,12 +398,6 @@ textarea {
   padding: 6px 6px 12px;
 }
 
-.sidebar__empty {
-  padding: 16px 10px;
-  color: var(--faint);
-  text-align: center;
-}
-
 .sidebar__footer {
   padding: 7px 12px;
   border-top: 1px solid var(--border);
@@ -357,12 +406,6 @@ textarea {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.tree__empty {
-  padding: 3px 0;
-  color: var(--faint);
-  font-size: 12px;
 }
 
 .row {
@@ -378,20 +421,6 @@ textarea {
   background: var(--raised);
 }
 
-.row--host {
-  gap: 8px;
-  min-height: 38px;
-  cursor: pointer;
-}
-
-.row--host.is-selected {
-  background: var(--accent-soft);
-}
-
-.row--host:focus-visible {
-  outline-offset: -2px;
-}
-
 .row__toggle {
   display: flex;
   align-items: center;
@@ -405,6 +434,36 @@ textarea {
   text-align: left;
   cursor: pointer;
   border-radius: 5px;
+}
+
+/* Hueco del desplegable: botón si la categoría tiene subcategorías, vacío si no. */
+.row__chevron {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+}
+
+button.row__chevron {
+  cursor: pointer;
+}
+
+.row--category.is-selected {
+  background: var(--accent-soft);
+}
+
+.row__count {
+  flex: none;
+  min-width: 18px;
+  color: var(--faint);
+  font-size: 11px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .chevron {
@@ -444,10 +503,6 @@ textarea {
   font-weight: 600;
 }
 
-.row__name--muted {
-  color: var(--muted);
-}
-
 .row__sub {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -464,25 +519,6 @@ textarea {
 .row:hover .row__more,
 .row:focus-within .row__more {
   opacity: 1;
-}
-
-.chip-btn {
-  flex: none;
-  min-width: 20px;
-  height: 18px;
-  padding: 0 5px;
-  border: 1px solid var(--border-strong);
-  border-radius: 9px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.chip-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
 }
 
 /* ── Menú contextual ─────────────────────────────────── */
@@ -807,69 +843,12 @@ textarea {
 }
 
 .card__title h2 {
-  font-size: 14px;
+  color: var(--text-strong);
+  font-size: 16px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.card__title span {
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.card__endpoints {
-  display: grid;
-  gap: 4px;
-}
-
-.endpoint-chip {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 26px;
-  padding: 0 8px 0 4px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: var(--bg-sunken);
-  color: var(--muted);
-  text-align: left;
-  cursor: pointer;
-}
-
-.endpoint-chip:hover {
-  border-color: var(--accent);
-  color: var(--text);
-}
-
-.endpoint-chip__prio {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  flex: none;
-  border-radius: 4px;
-  background: var(--raised);
-  color: var(--faint);
-  font-size: 11px;
-}
-
-.endpoint-chip__text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--mono);
-  font-size: 12px;
-}
-
-.card__tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
 }
 
 .tag {
@@ -882,8 +861,30 @@ textarea {
 
 .card__foot {
   display: flex;
-  justify-content: flex-end;
+  justify-content: center;
   margin-top: auto;
+}
+
+/* Discretos: lo que se lee en la tarjeta es el nombre. */
+.card__foot .btn {
+  flex: 1;
+  max-width: 160px;
+  justify-content: center;
+  border-color: var(--border);
+  background: transparent;
+  color: var(--muted);
+}
+
+.card__foot .btn:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
+  color: var(--text);
+}
+
+.card__caret {
+  display: grid;
+  transform: rotate(90deg);
+  opacity: 0.7;
 }
 
 /* ── Terminal ────────────────────────────────────────── */
@@ -1005,7 +1006,7 @@ textarea {
   z-index: 5;
   display: grid;
   place-items: center;
-  background: rgba(16, 18, 23, 0.72);
+  background: var(--veil);
 }
 
 .terminal-overlay__card {
@@ -3168,26 +3169,11 @@ textarea {
 
 /* ── Arrastrar hosts entre categorías ────────────────── */
 
-body.is-dragging-host,
-body.is-dragging-host *,
 body.is-dragging-files,
 body.is-dragging-files *,
 body.is-dragging-dock,
 body.is-dragging-dock * {
   cursor: grabbing !important;
-}
-
-.row--host.is-dragging {
-  opacity: 0.45;
-}
-
-.row--category.is-drop {
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-.sidebar__tree.is-drop {
-  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .drag-ghost {
@@ -3376,30 +3362,6 @@ body.is-dragging-dock * {
 }
 
 /* ── Hosts: categoría de cada host en la raíz ────────── */
-
-.card__place {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
-  justify-self: start;
-  margin-top: 2px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--faint);
-  font-size: 11.5px;
-  cursor: pointer;
-}
-
-.card__place svg {
-  flex: none;
-}
-
-.card__place:hover {
-  color: var(--accent);
-}
 
 /* ── SFTP: vista dividida (este equipo ↔ servidor) ───── */
 
@@ -3741,10 +3703,6 @@ body.is-dragging-dock * {
 
 .row {
   border-radius: 7px;
-}
-
-.row--host {
-  min-height: 40px;
 }
 
 .sidebar__keys {
