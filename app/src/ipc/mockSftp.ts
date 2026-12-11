@@ -6,7 +6,7 @@
 //   /etc                       → solo lectura: guardar, crear, renombrar o borrar falla
 //   ~/logs/access.log          → pasa de 2 MiB: `sftp_read_text` falla
 //   ~/logo.png, ~/sshpro-agent → binarios: `sftp_read_text` falla
-//   ~/copias/*.tar.gz          → 1,2 GB: descarga larga, para probar cancelar y la cola
+//   ~/backups/*.tar.gz          → 1,2 GB: descarga larga, para probar cancelar y la cola
 //   subir algo cuyo nombre contenga «error» o «fallo» → la transferencia falla a medias
 //
 // Las rutas locales que existen en el disco simulado (mockLocal.ts) suben con su tamaño y su
@@ -189,18 +189,18 @@ function buildTree(user: string): Node {
       [text("authorized_keys", `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEjemploEjemploEjemploEjemploEjemploEjemplo deploy@portatil\n`, { permissions: 0o600 })],
       { permissions: 0o700 },
     ),
-    dir("proyectos", [app]),
+    dir("projects", [app]),
     dir("logs", [
       blob("access.log", 48 * MB + 12345, { binary: false }),
       text("error.log", longLines + "\n"),
     ]),
-    dir("copias", [
+    dir("backups", [
       blob("backup-2026-11-30.tar.gz", 1200 * MB),
       blob("backup-2026-11-23.tar.gz", 1150 * MB),
       blob("dump-pequeño.sql.gz", 7 * MB),
     ]),
-    dir("vacía", []),
-    text("notas.txt", `Pendiente:\n- rotar los logs de nginx\n- revisar el espacio de /var\n- actualizar el certificado en enero\n`),
+    dir("empty", []),
+    text("notes.txt", `To do:\n- rotate the nginx logs\n- check the free space in /var\n- renew the certificate in January\n`),
     blob("logo.png", 184_320),
     blob("sshpro-agent", 6 * MB + 4096, { permissions: 0o755 }),
     { name: "www", kind: "symlink", size: 13, modified: daysAgo(90), permissions: 0o777, target: "/var/www/html" },

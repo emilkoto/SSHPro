@@ -55,9 +55,9 @@ export function createMockBackend(): Backend {
   const catLab = uuid();
 
   const categories: Category[] = [
-    { id: catProd, team_id: personal.id, name: "Producción", parent_id: null },
-    { id: catDb, team_id: personal.id, name: "Bases de datos", parent_id: catProd },
-    { id: catLab, team_id: personal.id, name: "Laboratorio", parent_id: null },
+    { id: catProd, team_id: personal.id, name: "Production", parent_id: null },
+    { id: catDb, team_id: personal.id, name: "Databases", parent_id: catProd },
+    { id: catLab, team_id: personal.id, name: "Lab", parent_id: null },
   ];
 
   const keyDeploy = uuid();
@@ -422,8 +422,8 @@ export function createMockBackend(): Backend {
     s.prompt = `\x1b[32m${host.username}@${host.name}\x1b[0m:\x1b[34m~\x1b[0m$ `;
     send(
       s,
-      `Sesión simulada en ${host.name} (${endpoint.label || endpoint.address}).\r\n` +
-        `Esto es un eco local: escribe algo y pulsa Intro. Órdenes: help, size, exit.\r\n\r\n` +
+      `Simulated session on ${host.name} (${endpoint.label || endpoint.address}).\r\n` +
+        `This is a local echo: type something and press Enter. Commands: help, size, exit.\r\n\r\n` +
         s.prompt,
     );
   }
@@ -446,11 +446,11 @@ export function createMockBackend(): Backend {
           send(s, "logout\r\n");
           return close(s, null, 0);
         } else if (line === "help") {
-          send(s, "help  size  exit — cualquier otra cosa se repite como eco.\r\n");
+          send(s, "help  size  exit — anything else is echoed back.\r\n");
         } else if (line === "size") {
           send(s, `${s.cols}x${s.rows}\r\n`);
         } else if (line) {
-          send(s, `eco: ${line}\r\n`);
+          send(s, `echo: ${line}\r\n`);
         }
         send(s, s.prompt);
       } else if (ch === "\x7f") {
@@ -476,7 +476,7 @@ export function createMockBackend(): Backend {
     ...sim.commands,
 
     async appInfo() {
-      return { version: "0.1.0", core_version: "simulado" };
+      return { version: "0.1.0", core_version: "simulated" };
     },
     async vaultGet() {
       return clone({ teams, categories, hosts, keys });

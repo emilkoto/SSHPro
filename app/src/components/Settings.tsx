@@ -165,7 +165,7 @@ function ThemeCard({
         </span>
         <span>
           <span style={{ color: c.blue }}>logs</span> <span style={{ color: c.cyan }}>www</span>{" "}
-          <span style={{ color: c.yellow }}>notas.txt</span>
+          <span style={{ color: c.yellow }}>notes.txt</span>
         </span>
         <span>
           <span style={{ color: c.red }}>error</span>{" "}

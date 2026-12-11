@@ -283,7 +283,7 @@ export function createMockAccount(store: MockStore) {
     };
     archive.keys.push(key);
     const edge: Category = { id: uuid(), team_id: infra, name: "Borde", parent_id: null };
-    const acmeProd: Category = { id: uuid(), team_id: acme, name: "Producción", parent_id: null };
+    const acmeProd: Category = { id: uuid(), team_id: acme, name: "Production", parent_id: null };
     archive.categories.push(edge, acmeProd);
     const host = (teamId: Id, category: Category | null, name: string, address: string, auth: Host["auth"]): Host => ({
       id: uuid(),
