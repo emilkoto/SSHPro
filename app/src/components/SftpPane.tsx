@@ -29,6 +29,7 @@ import {
   IconLink,
   IconPanels,
   IconRefresh,
+  IconSearch,
   IconSftp,
   IconSplitDown,
   IconSplitRight,
@@ -210,6 +211,8 @@ export function SftpPane({
   const [loading, setLoading] = useState(false);
   const [showHidden, setShowHidden] = useState(() => localStorage.getItem(HIDDEN_KEY) === "1");
   const [sort, setSort] = useState<Sort>({ key: "name", asc: true });
+  // Buscador de la carpeta: null = cerrado. Filtra por nombre lo ya listado.
+  const [filter, setFilter] = useState<string | null>(null);
   const rowsRef = useRef<FileEntry[]>([]);
   const selection = useFileSelection(rowsRef);
   const { selected, cursor, selectOnly } = selection;
@@ -418,13 +421,21 @@ export function SftpPane({
 
   // ── Filas visibles, selección y cursor ────────────────
 
-  const rows = useMemo(() => {
+  const needle = (filter ?? "").trim().toLowerCase();
+  const { rows, hiddenCount } = useMemo(() => {
     const entries = view?.entries ?? [];
     const shown = showHidden ? entries : entries.filter((e) => !e.name.startsWith("."));
-    return [...shown].sort((a, b) => compareEntries(a, b, sort));
-  }, [view, showHidden, sort]);
+    const matching = needle ? shown.filter((e) => e.name.toLowerCase().includes(needle)) : shown;
+    return {
+      rows: [...matching].sort((a, b) => compareEntries(a, b, sort)),
+      hiddenCount: entries.length - shown.length,
+    };
+  }, [view, showHidden, sort, needle]);
   rowsRef.current = rows;
-  const hiddenCount = (view?.entries.length ?? 0) - rows.length;
+
+  // Cada carpeta empieza sin filtro.
+  const viewPath = view?.path;
+  useEffect(() => setFilter(null), [viewPath]);
 
   const selectedEntries = useMemo(() => rows.filter((e) => selected.has(e.path)), [rows, selected]);
 
@@ -989,6 +1000,16 @@ export function SftpPane({
         )}
 
         <button
+          className={`icon-btn${filter !== null ? " is-on" : ""}`}
+          title={t("sftp.filter")}
+          aria-label={t("sftp.filter")}
+          aria-pressed={filter !== null}
+          disabled={!view || !!view.error}
+          onClick={() => setFilter(filter === null ? "" : null)}
+        >
+          <IconSearch size={14} />
+        </button>
+        <button
           className={`icon-btn${showHidden ? " is-on" : ""}`}
           title={showHidden ? t("sftp.hideHidden") : t("sftp.showHidden")}
           aria-label={t("sftp.showHiddenAria")}
@@ -1016,6 +1037,36 @@ export function SftpPane({
           <IconUpload size={14} />
         </button>
       </div>
+
+      {filter !== null && (
+        <div className="sftp-filter">
+          <IconSearch size={14} />
+          <input
+            type="search"
+            value={filter}
+            placeholder={t("sftp.filterPlaceholder")}
+            aria-label={t("sftp.filter")}
+            autoCapitalize="off"
+            autoComplete="off"
+            spellCheck={false}
+            autoFocus
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                setFilter(null);
+                focusList();
+              } else if (e.key === "Enter" || e.key === "ArrowDown") {
+                e.preventDefault();
+                focusList();
+              }
+            }}
+          />
+          <button className="icon-btn" aria-label={t("sftp.filterClose")} title={t("sftp.filterClose")} onClick={() => setFilter(null)}>
+            <IconClose size={12} />
+          </button>
+        </div>
+      )}
 
       <div className="terminal-pane__screen sftp-body">
         {notice && (
@@ -1159,13 +1210,17 @@ export function SftpPane({
           {view && !view.error && rows.length === 0 && edit?.kind !== "mkdir" && !loading && (
             <div className="sftp-state">
               <IconFolder size={32} />
-              <strong>{total === 0 ? t("sftp.emptyFolder") : t("sftp.onlyHidden")}</strong>
+              <strong>
+                {needle ? t("sftp.filterNone") : total === 0 ? t("sftp.emptyFolder") : t("sftp.onlyHidden")}
+              </strong>
               <span className="muted">
-                {total === 0
-                  ? t("sftp.emptyHint")
-                  : t("sftp.hiddenItems", { count: hiddenCount })}
+                {needle
+                  ? t("sftp.filterNoneHint", { text: (filter ?? "").trim() })
+                  : total === 0
+                    ? t("sftp.emptyHint")
+                    : t("sftp.hiddenItems", { count: hiddenCount })}
               </span>
-              {total > 0 && (
+              {!needle && total > 0 && (
                 <button className="btn btn--sm" onClick={toggleHidden}>
                   {t("sftp.showHidden")}
                 </button>

@@ -2155,6 +2155,34 @@ button.row__chevron {
   background: var(--bg);
 }
 
+/* Buscador de la carpeta (filtra por nombre lo ya listado). */
+.sftp-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 32px;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--faint);
+}
+
+.sftp-filter input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+.sftp-filter input::-webkit-search-cancel-button {
+  display: none;
+}
+
 .sftp-path {
   display: flex;
   align-items: stretch;
