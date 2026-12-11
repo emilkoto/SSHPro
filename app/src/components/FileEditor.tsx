@@ -156,6 +156,15 @@ const phrases = () =>
 
 type Loaded = { size: number; crlf: boolean };
 
+// En la app empaquetada Tauri añade un nonce a `style-src`, y con él
+// 'unsafe-inline' deja de valer: la etiqueta <style> que crea CodeMirror
+// necesita ese mismo nonce o el editor se queda sin estilos (texto invisible).
+// Se toma del <style> de index.html, al que Tauri ya se lo pone.
+const cspNonce = () => {
+  const nonce = document.querySelector<HTMLStyleElement>("style[nonce]")?.nonce;
+  return nonce ? EditorView.cspNonce.of(nonce) : [];
+};
+
 export default function FileEditor({ path, read, write, onSaved, onDownload, onClose }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -256,6 +265,7 @@ export default function FileEditor({ path, read, write, onSaved, onDownload, onC
             EditorState.tabSize.of(4),
             indentUnit.of("  "),
             phrases(),
+            cspNonce(),
             theme,
             syntaxHighlighting(highlight),
             wrapCompartment.of(wrapRef.current ? EditorView.lineWrapping : []),
