@@ -468,8 +468,11 @@ async fn local_list(path: String) -> CommandResult<LocalListing> {
         .map_err(message)
 }
 
+// Must be async: a sync command runs on the main thread, outside the Tokio
+// runtime, where the `tokio::spawn` that starts each transfer panics, and a
+// panic aborts the release build.
 #[tauri::command(rename_all = "snake_case")]
-fn sftp_download_to(
+async fn sftp_download_to(
     state: State<'_, AppState>,
     session_id: Uuid,
     remote_paths: Vec<String>,
