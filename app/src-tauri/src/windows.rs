@@ -294,6 +294,20 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     };
     match event {
         WindowEvent::Focused(true) => state.windows.focused(window.label()),
+        // On macOS closing the last window leaves the app running, as Mac
+        // apps do: the window is only hidden, so its sessions stay open, and
+        // clicking the Dock icon brings it back. ⌘Q quits.
+        #[cfg(target_os = "macos")]
+        WindowEvent::CloseRequested { api, .. } => {
+            if window.app_handle().webview_windows().len() == 1 {
+                api.prevent_close();
+                // A full-screen window cannot be hidden cleanly.
+                if window.is_fullscreen().unwrap_or(false) {
+                    let _ = window.set_fullscreen(false);
+                }
+                let _ = window.hide();
+            }
+        }
         WindowEvent::Destroyed => {
             state.windows.forget(window.label());
             // Nobody is left to show these sessions (or to close them).
@@ -470,6 +484,21 @@ pub fn show_when_ready(app: &AppHandle, label: &str) {
             }
         }
     });
+}
+
+/// Brings back the window hidden by closing it (macOS). Returns whether
+/// there was one.
+#[cfg(target_os = "macos")]
+pub fn show_hidden(app: &AppHandle) -> bool {
+    let mut shown = false;
+    for window in app.webview_windows().into_values() {
+        if !window.is_visible().unwrap_or(true) {
+            let _ = window.show();
+            let _ = window.set_focus();
+            shown = true;
+        }
+    }
+    shown
 }
 
 /// The page has painted: show its window.

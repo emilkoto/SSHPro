@@ -1193,6 +1193,10 @@ fn on_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
         .into_values()
         .find(|w| w.is_focused().unwrap_or(false))
     else {
+        // The window was closed (hidden): these bring it back.
+        if matches!(event.id().as_ref(), "new_tab" | "new_window" | "settings") {
+            windows::show_hidden(app);
+        }
         return;
     };
     match event.id().as_ref() {
@@ -1329,6 +1333,18 @@ pub fn run() {
             team_set_role,
             team_delete,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running SSHPro");
+        .build(tauri::generate_context!())
+        .expect("error while running SSHPro")
+        .run(|_app, _event| {
+            // Clicking the Dock icon with no window on screen shows the one
+            // that closing had hidden.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } = _event
+            {
+                windows::show_hidden(_app);
+            }
+        });
 }
